@@ -1,0 +1,30 @@
+# StageCraft — Offline Theater Rehearsal Planner
+
+**StageCraft** is a 100% offline-capable web application for theater directors, stage managers, and actors to plan script readings, design animated stage blocking, track lighting/voice cues, and take rehearsal notes.
+
+## Running Offline
+
+### Option 1: Open Directly in Any Browser
+Double-click `index.html` (or open via `file://`). Everything runs locally with zero external dependencies, saving automatically to your browser's IndexedDB. Use **Folder & Files → Export Project Folder (.zip)** and **Import Project (.zip)** (or **Import Folder from Disk…**) to move your production between devices.
+
+### Option 2: Local Web Server (Enables PWA + Live Folder Auto-Sync)
+Run a local server from this directory:
+
+```bash
+python3 -m http.server 8080
+```
+
+Then open `http://localhost:8080` in Chrome or Edge to:
+- Install StageCraft as an offline desktop/tablet web app (via the Service Worker).
+- Use **Folder & Files → Link Local Folder (Auto-Sync)…** to save and read your production directly as portable files inside a folder on disk:
+  - `project.json` — Production title & stage dimensions/grid configuration
+  - `cast.json` — Actors, character colors, and availability dates
+  - `schedule.json` — Planned script reading sessions
+  - `scenes/<sceneId>.json` — Individual scene blocking, beats, props, and cues
+  - `notes/index.json` & `notes/<noteId>.md` — Rehearsal notes in Markdown
+
+## Key Features
+- **Blocking Planner**: Editable stage dimensions (`m` / `ft`), 9 stage zones (`UL`, `UC`, `UR`, `CL`, `C`, `CR`, `DL`, `DC`, `DR`), uniquely colored characters with independent **walking direction** arrows and **looking direction** sight cones, editable fixed props (6 shapes + resize/rotate handles), 24 mobile prop icons, beat-level **Voice Cues** & **Light Cues**, and smooth animated transitions between beats.
+- **Read-Only Single-Scene Mode**: Lock the Blocking view to a single scene (`?mode=readonly&scene=<id>` or via the **Read-Only Scene** button) to inspect cues and play beat animations safely during rehearsal without accidental edits.
+- **Script Reading Planner**: Manage cast & character assignments, track cast availability across rehearsal dates, inspect per-scene readiness, auto-suggest reading schedules, and print rehearsal schedules.
+- **Rehearsal Notepad**: Full-tab searchable Markdown/checklist notepad plus a Quick Notes slide-over drawer accessible while blocking.

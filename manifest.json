@@ -1,0 +1,17 @@
+{
+  "name": "StageCraft — Theater Rehearsal Planner",
+  "short_name": "StageCraft",
+  "description": "Offline theater rehearsal planner for blocking, cues, script readings, and rehearsal notes.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#11161f",
+  "theme_color": "#11161f",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='38' fill='%23161d29'/%3E%3Crect x='28' y='40' width='136' height='92' rx='10' fill='none' stroke='%23e8a838' stroke-width='8'/%3E%3Ccircle cx='72' cy='86' r='16' fill='%234da6ff'/%3E%3Ccircle cx='120' cy='74' r='16' fill='%23e85d75'/%3E%3Cpath d='M48 152h96' stroke='%238c9bb0' stroke-width='8' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

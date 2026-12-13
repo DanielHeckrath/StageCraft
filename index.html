@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StageCraft — Theater Rehearsal Planner</title>
+  <meta name="description" content="Offline-first theater rehearsal planner for blocking, cues, script readings, and rehearsal notes.">
+  <meta name="theme-color" content="#11161f">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23161d29'/%3E%3Crect x='10' y='14' width='44' height='30' rx='4' fill='none' stroke='%23e8a838' stroke-width='3'/%3E%3Ccircle cx='24' cy='29' r='5' fill='%234da6ff'/%3E%3Ccircle cx='40' cy='25' r='5' fill='%23e85d75'/%3E%3Cpath d='M16 50h32' stroke='%238c9bb0' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles/main.css">
+  <script defer src="src/namespace.js"></script>
+  <script defer src="src/icons.js"></script>
+  <script defer src="src/demo-data.js"></script>
+  <script defer src="src/zip.js"></script>
+  <script defer src="src/storage.js"></script>
+  <script defer src="src/state.js"></script>
+  <script defer src="src/stage.js"></script>
+  <script defer src="src/animator.js"></script>
+  <script defer src="src/fountain.js"></script>
+  <script defer src="src/blocking-ui.js"></script>
+  <script defer src="src/script-ui.js"></script>
+  <script defer src="src/director-ui.js"></script>
+  <script defer src="src/reading-ui.js"></script>
+  <script defer src="src/notes-ui.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Application Bar (Hidden in Read-Only Mode) -->
+    <header id="top-bar" class="top-bar">
+      <div class="top-bar-left">
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true"></span>
+          <div class="brand-text">
+            <input id="project-title-input" class="project-title-input" type="text" aria-label="Production Title" value="The Glass Conservatory">
+            <span id="save-status-badge" class="save-status" title="Local storage status">Saved locally</span>
+          </div>
+        </div>
+        <nav class="main-nav" aria-label="Primary Views">
+          <button type="button" class="nav-tab nav-primary-tab active" data-tab="blocking">Blocking</button>
+          <button type="button" class="nav-tab nav-primary-tab" data-tab="script">Script</button>
+          <button type="button" class="nav-tab nav-secondary-tab" data-tab="director">Director View</button>
+          <button type="button" class="nav-tab nav-secondary-tab" data-tab="reading">Reading Rehearsals</button>
+          <button type="button" class="nav-tab nav-secondary-tab" data-tab="notepad">Notepad</button>
+          <div class="nav-more-wrap">
+            <button type="button" id="btn-nav-more" class="nav-tab nav-more-btn" aria-haspopup="true" aria-expanded="false">
+              <span id="nav-more-label">More</span> &#9662;
+            </button>
+            <div id="nav-more-menu" class="dropdown-menu nav-more-menu hidden" role="menu">
+              <button type="button" class="dropdown-item nav-more-item" data-tab="director" role="menuitem">Director View</button>
+              <button type="button" class="dropdown-item nav-more-item" data-tab="reading" role="menuitem">Reading Rehearsals</button>
+              <button type="button" class="dropdown-item nav-more-item" data-tab="notepad" role="menuitem">Notepad</button>
+            </div>
+          </div>
+        </nav>
+      </div>
+
+      <div class="top-bar-right">
+        <button type="button" id="btn-quick-notes" class="btn btn-ghost btn-sm" title="Toggle Quick Notes Drawer">
+          <span class="btn-icon" data-ui-icon="notes"></span>
+          <span class="hide-on-mobile">Notes</span>
+          <span id="notes-count-pill" class="pill-count">0</span>
+        </button>
+
+        <div class="folder-dropdown-wrap">
+          <button type="button" id="btn-folder-menu" class="btn btn-secondary btn-sm" aria-haspopup="true" aria-expanded="false">
+            <span class="btn-icon" data-ui-icon="folder"></span>
+            <span id="folder-sync-label" class="hide-on-mobile">Folder &amp; Files</span>
+          </button>
+          <div id="folder-menu" class="dropdown-menu hidden" role="menu">
+            <div class="dropdown-section-label" id="folder-link-status">No local folder linked</div>
+            <button type="button" class="dropdown-item" id="act-link-folder" role="menuitem">Link Local Folder (Auto-Sync)…</button>
+            <button type="button" class="dropdown-item hidden" id="act-save-folder-now" role="menuitem">Save Folder Now</button>
+            <button type="button" class="dropdown-item hidden" id="act-unlink-folder" role="menuitem">Unlink Folder</button>
+            <hr class="dropdown-sep">
+            <button type="button" class="dropdown-item" id="act-import-folder" role="menuitem">Import Folder from Disk…</button>
+            <button type="button" class="dropdown-item" id="act-export-zip" role="menuitem">Export Project Folder (.zip)</button>
+            <button type="button" class="dropdown-item" id="act-import-zip" role="menuitem">Import Project (.zip)…</button>
+            <hr class="dropdown-sep">
+            <button type="button" class="dropdown-item" id="act-new-project" role="menuitem">New Empty Production…</button>
+            <button type="button" class="dropdown-item" id="act-load-demo" role="menuitem">Load Sample Production</button>
+          </div>
+        </div>
+
+        <button type="button" id="btn-theme-toggle" class="btn btn-ghost btn-icon-only" title="Toggle Dark/Light Theme" aria-label="Toggle Theme">
+          <span class="btn-icon" data-ui-icon="theme"></span>
+        </button>
+        <button type="button" id="btn-help" class="btn btn-ghost btn-icon-only" title="Shortcuts & Help" aria-label="Shortcuts & Help">
+          <span class="btn-icon" data-ui-icon="help"></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Hidden file inputs for universal folder / zip fallback -->
+    <input type="file" id="input-import-folder" webkitdirectory directory multiple class="sr-only" aria-hidden="true">
+    <input type="file" id="input-import-zip" accept=".zip" class="sr-only" aria-hidden="true">
+
+    <!-- Main View Containers -->
+    <main class="main-workspace">
+      <section id="view-blocking" class="view-panel active" aria-label="Blocking Planner"></section>
+      <section id="view-script" class="view-panel" aria-label="Script Reader"></section>
+      <section id="view-director" class="view-panel" aria-label="Director View"></section>
+      <section id="view-reading" class="view-panel" aria-label="Reading Rehearsal Planner"></section>
+      <section id="view-notepad" class="view-panel" aria-label="Rehearsal Notepad"></section>
+    </main>
+
+    <!-- Quick Notes Slide-Over Drawer -->
+    <aside id="quick-notes-drawer" class="quick-notes-drawer hidden" aria-label="Quick Rehearsal Notes">
+      <div class="drawer-header">
+        <h3>Quick Rehearsal Notes</h3>
+        <button type="button" id="btn-close-quick-notes" class="btn btn-ghost btn-icon-only" aria-label="Close Quick Notes">&times;</button>
+      </div>
+      <div id="quick-notes-body" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <!-- Toast notification region -->
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <!-- Stage Settings Dialog -->
+  <dialog id="dialog-stage-settings" class="app-dialog">
+    <form method="dialog" id="form-stage-settings" class="dialog-card">
+      <div class="dialog-header">
+        <h2>Stage &amp; Grid Settings</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body form-grid">
+        <label class="field">
+          <span>Stage Width (Left to Right)</span>
+          <input type="number" id="stg-width" min="3" max="40" step="0.5" required>
+        </label>
+        <label class="field">
+          <span>Stage Depth (Upstage to Downstage)</span>
+          <input type="number" id="stg-depth" min="3" max="40" step="0.5" required>
+        </label>
+        <label class="field">
+          <span>Measurement Unit</span>
+          <select id="stg-unit">
+            <option value="m">Meters (m)</option>
+            <option value="ft">Feet (ft)</option>
+          </select>
+        </label>
+        <label class="field checkbox-field">
+          <input type="checkbox" id="stg-show-zones">
+          <span>Show 9 Stage Zones (UL–DR)</span>
+        </label>
+        <label class="field checkbox-field">
+          <input type="checkbox" id="stg-show-paths">
+          <span>Show Movement Paths Between Beats</span>
+        </label>
+        <label class="field checkbox-field">
+          <input type="checkbox" id="stg-flip-lr">
+          <span>Flip Stage Left/Right (Actor's View vs Director's View)</span>
+        </label>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Apply Stage Size</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Scene Editor Dialog -->
+  <dialog id="dialog-scene" class="app-dialog">
+    <form method="dialog" id="form-scene" class="dialog-card">
+      <div class="dialog-header">
+        <h2 id="dialog-scene-title">Scene Details</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body">
+        <input type="hidden" id="scn-id">
+        <label class="field">
+          <span>Scene Title</span>
+          <input type="text" id="scn-title" placeholder="e.g., Act I, Scene 2 — The Conservatory" required>
+        </label>
+        <label class="field">
+          <span>Estimated Reading Duration (minutes)</span>
+          <input type="number" id="scn-duration" min="5" max="180" step="5" value="20">
+        </label>
+        <label class="field">
+          <span>Scene Summary / Setting</span>
+          <textarea id="scn-summary" rows="2" placeholder="Optional brief summary..."></textarea>
+        </label>
+        <div class="field">
+          <span>Characters in This Scene</span>
+          <div id="scn-characters-list" class="checkbox-pill-grid"></div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Scene</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Cast / Character Dialog -->
+  <dialog id="dialog-cast" class="app-dialog">
+    <form method="dialog" id="form-cast" class="dialog-card">
+      <div class="dialog-header">
+        <h2 id="dialog-cast-title">Add Character &amp; Actor</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body">
+        <input type="hidden" id="cst-char-id">
+        <label class="field">
+          <span>Character Name</span>
+          <input type="text" id="cst-char-name" placeholder="e.g., Clara" required>
+        </label>
+        <label class="field">
+          <span>Character Color</span>
+          <div class="color-row">
+            <input type="color" id="cst-char-color" value="#e85d75">
+            <div id="cst-color-presets" class="color-swatches"></div>
+          </div>
+        </label>
+        <label class="field">
+          <span>Assigned Actor</span>
+          <select id="cst-actor-select"></select>
+        </label>
+        <label class="field hidden" id="cst-new-actor-wrap">
+          <span>New Actor Name</span>
+          <input type="text" id="cst-new-actor-name" placeholder="e.g., Maya Lin">
+        </label>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Character</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirm Dialog -->
+  <dialog id="dialog-confirm" class="app-dialog">
+    <div class="dialog-card dialog-card-sm">
+      <div class="dialog-header">
+        <h2 id="confirm-title">Confirm Action</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body">
+        <p id="confirm-message"></p>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" id="confirm-cancel">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirm-ok">Confirm</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Script Cue Picker Dialog -->
+  <dialog id="dialog-script-cue" class="app-dialog app-dialog-lg">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2>Link Dialogue or Action from Script</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body">
+        <div class="cue-picker-filters">
+          <input type="search" id="scp-search" placeholder="Search dialogue or action lines…">
+          <select id="scp-type-filter">
+            <option value="all">All (Dialogue &amp; Action)</option>
+            <option value="dialogue_block">Dialogue Only</option>
+            <option value="action">Action Only</option>
+          </select>
+          <select id="scp-char-filter">
+            <option value="all">All Characters</option>
+          </select>
+        </div>
+        <label class="checkbox-field scp-scope-toggle">
+          <input type="checkbox" id="scp-current-scene-only" checked>
+          <span>Current scene only <small id="scp-scene-scope-label" class="muted"></small></span>
+        </label>
+        <div id="scp-results-list" class="scp-results-list"></div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Script Import Scenes & Characters Dialog -->
+  <dialog id="dialog-script-import" class="app-dialog app-dialog-lg">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2>Create Missing Scenes &amp; Characters from Script</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body">
+        <p id="sci-summary" class="muted"></p>
+        <div id="sci-chars-section" class="sci-section">
+          <div class="sci-section-head">
+            <strong>New Characters Found</strong>
+            <label class="checkbox-field"><input type="checkbox" id="sci-chars-all" checked><span>Select all</span></label>
+          </div>
+          <div id="sci-chars-list" class="sci-list"></div>
+        </div>
+        <div id="sci-scenes-section" class="sci-section">
+          <div class="sci-section-head">
+            <strong>New Scenes Found (INT./EXT.)</strong>
+            <label class="checkbox-field"><input type="checkbox" id="sci-scenes-all" checked><span>Select all</span></label>
+          </div>
+          <div id="sci-scenes-list" class="sci-list"></div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Skip (Script Only)</button>
+        <button type="button" class="btn btn-primary" id="sci-confirm-btn">Create Selected</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Script Character Highlights Dialog -->
+  <dialog id="dialog-script-highlights" class="app-dialog">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2>Highlight Script Characters</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body">
+        <p class="muted small">Select one or more characters to highlight their dialogue for easier reading.</p>
+        <div id="shl-char-list" class="shl-char-grid"></div>
+        <label class="field checkbox-field mt-2">
+          <input type="checkbox" id="shl-dim-chk">
+          <span>Dim other lines</span>
+        </label>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" id="shl-clear-btn">Clear Highlights</button>
+        <button type="button" class="btn btn-primary" data-close-dialog>Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Help & Shortcuts Dialog -->
+  <dialog id="dialog-help" class="app-dialog">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2>StageCraft Guide &amp; Shortcuts</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body help-body">
+        <h3>Keyboard Shortcuts (Blocking &amp; Director View)</h3>
+        <ul class="shortcut-list">
+          <li><kbd>Space</kbd> Play / Pause beat animation (Blocking) &bull; Advance script &amp; animate cues (Director View)</li>
+          <li><kbd>Shift + Space</kbd> Step backward in Director View</li>
+          <li><kbd>&uarr;</kbd> / <kbd>&darr;</kbd> Previous / Next line in Director View</li>
+          <li><kbd>&larr;</kbd> / <kbd>&rarr;</kbd> Previous / Next beat (Blocking)</li>
+          <li><kbd>Delete</kbd> / <kbd>Backspace</kbd> Remove selected item from beat</li>
+          <li><kbd>Cmd/Ctrl + Z</kbd> Undo blocking edit</li>
+          <li><kbd>Cmd/Ctrl + Shift + Z</kbd> Redo blocking edit</li>
+          <li><kbd>Esc</kbd> Clear selection</li>
+        </ul>
+        <h3>Stage Controls</h3>
+        <p>Beat #1 sets the initial stage positions. All following beats automatically display a translucent <strong>shadow</strong> of the previous beat and draw <strong>walking direction arrows</strong> from each character's previous position to their updated position. To walk around an obstacle in a single beat, move a character to an intermediate spot, click <strong>+ Add Intermediate Point</strong> in the Inspector, and drag the character onward (you can also drag numbered waypoints directly). Select a character to rotate their <strong>Look Diamond</strong> handle (gaze/vision cone), or select a fixed prop to drag its corner/edge resize and rotation handles.</p>
+        <h3>Transferring Between Devices</h3>
+        <p>Use <strong>Folder &amp; Files &rarr; Link Local Folder</strong> (Chrome/Edge) to sync live JSON &amp; Markdown files directly to a folder you can share via USB, iCloud, Dropbox, or Git. Or use <strong>Export Project Folder (.zip)</strong> to transfer a complete multi-file folder to any browser or device, even offline.</p>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-primary" data-close-dialog>Got It</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

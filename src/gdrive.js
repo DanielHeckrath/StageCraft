@@ -5,6 +5,7 @@
 
   const LS_CLIENT_ID = 'stagecraft_gdrive_client_id';
   const LS_LINKED_META = 'stagecraft_gdrive_linked_meta';
+  const LS_SESSION = 'stagecraft_gdrive_session';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -12,6 +13,7 @@
 
   let accessToken = null;
   let tokenExpiresAt = 0;
+  let userEmail = '';
   let tokenClient = null;
   let gisLoadPromise = null;
   let customTransport = null;
@@ -22,6 +24,44 @@
     if (savedMeta) linkedMeta = JSON.parse(savedMeta);
   } catch (e) {
     linkedMeta = null;
+  }
+
+  try {
+    const savedSessionRaw = global.localStorage.getItem(LS_SESSION);
+    if (savedSessionRaw) {
+      const s = JSON.parse(savedSessionRaw);
+      if (s && s.userEmail) userEmail = String(s.userEmail);
+      const currCid = getClientId();
+      const cidMatches = !currCid || !s.clientId || s.clientId === currCid;
+      if (s && s.accessToken && s.tokenExpiresAt > Date.now() + 15000 && cidMatches) {
+        accessToken = s.accessToken;
+        tokenExpiresAt = s.tokenExpiresAt;
+      }
+    }
+  } catch (e) {
+    // Ignore storage errors
+  }
+
+  function saveSession() {
+    try {
+      global.localStorage.setItem(
+        LS_SESSION,
+        JSON.stringify({
+          accessToken: accessToken || null,
+          tokenExpiresAt: tokenExpiresAt || 0,
+          userEmail: userEmail || '',
+          clientId: getClientId()
+        })
+      );
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
+
+  function clearToken() {
+    accessToken = null;
+    tokenExpiresAt = 0;
+    saveSession();
   }
 
   function saveLinkedMeta(meta) {
@@ -87,18 +127,36 @@
     return !!accessToken && Date.now() < tokenExpiresAt - 15000;
   }
 
-  async function signIn(clientIdInput) {
-    if (customTransport && accessToken) return accessToken;
-    const clientId = (clientIdInput || getClientId()).trim();
+  async function fetchUserEmail() {
+    try {
+      const res = await driveFetch(DRIVE_API + '/about?fields=user(emailAddress,displayName)');
+      const data = await res.json();
+      if (data && data.user && data.user.emailAddress) {
+        userEmail = data.user.emailAddress;
+        saveSession();
+      }
+    } catch (e) {
+      // Never fail sign-in if email lookup fails
+    }
+  }
+
+  async function signIn(clientIdInput, opts) {
+    const o = opts || {};
+    if (customTransport && accessToken && !o.forceAccountSelect) return accessToken;
+    const prevClientId = getClientId();
+    const clientId = (clientIdInput || prevClientId).trim();
     if (!clientId) {
       throw new Error('Please enter a Google OAuth Client ID first.');
+    }
+    if (!o.forceAccountSelect && isSignedIn() && (!clientIdInput || clientId === prevClientId)) {
+      return accessToken;
     }
     setClientId(clientId);
     await loadGisScript();
 
     return new Promise(function (resolve, reject) {
       try {
-        tokenClient = global.google.accounts.oauth2.initTokenClient({
+        const tokenClientConfig = {
           client_id: clientId,
           scope: DRIVE_SCOPE,
           callback: function (resp) {
@@ -108,13 +166,20 @@
             }
             accessToken = resp.access_token;
             tokenExpiresAt = Date.now() + ((Number(resp.expires_in) || 3600) * 1000);
-            resolve(accessToken);
+            saveSession();
+            fetchUserEmail().finally(function () {
+              resolve(accessToken);
+            });
           },
           error_callback: function (err) {
             reject(new Error((err && err.message) || 'Google sign-in popup was closed or blocked.'));
           }
-        });
-        tokenClient.requestAccessToken({ prompt: accessToken ? '' : 'consent' });
+        };
+        if (!o.forceAccountSelect && userEmail) {
+          tokenClientConfig.hint = userEmail;
+        }
+        tokenClient = global.google.accounts.oauth2.initTokenClient(tokenClientConfig);
+        tokenClient.requestAccessToken({ prompt: o.forceAccountSelect ? 'select_account' : '' });
       } catch (err) {
         reject(err);
       }
@@ -143,8 +208,7 @@
         // Ignore parse error
       }
       if (res.status === 401) {
-        accessToken = null;
-        tokenExpiresAt = 0;
+        clearToken();
       }
       throw new Error(msg);
     }
@@ -649,6 +713,15 @@
     signOut: function () {
       accessToken = null;
       tokenExpiresAt = 0;
+      userEmail = '';
+      try {
+        global.localStorage.removeItem(LS_SESSION);
+      } catch (e) {
+        // Ignore storage errors
+      }
+    },
+    getUserEmail: function () {
+      return userEmail || '';
     },
     extractFolderId: extractFolderId,
     listFolders: listFolders,

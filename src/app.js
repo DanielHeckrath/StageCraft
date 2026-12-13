@@ -374,9 +374,12 @@
 
   function updateGoogleDriveDialogUI() {
     const signedIn = StageCraft.GoogleDrive.isSignedIn();
+    const email = StageCraft.GoogleDrive.getUserEmail ? StageCraft.GoogleDrive.getUserEmail() : '';
     document.getElementById('gd-browser-panel').classList.toggle('hidden', !signedIn);
     document.getElementById('gd-auth-status').textContent = signedIn
-      ? 'Signed in to Google Drive. Browse a folder or paste a shared folder link below.'
+      ? (email
+          ? 'Signed in as ' + email + '. Browse a folder or paste a shared folder link below.'
+          : 'Signed in to Google Drive. Browse a folder or paste a shared folder link below.')
       : 'Sign in with Google to browse My Drive / Shared with me folders.';
     document.getElementById('gd-signin-btn').textContent = signedIn ? 'Switch Account' : 'Sign In with Google';
   }
@@ -1025,7 +1028,9 @@
     document.getElementById('gd-signin-btn').addEventListener('click', async function () {
       const cid = document.getElementById('gd-client-id').value;
       try {
-        await StageCraft.GoogleDrive.signIn(cid);
+        await StageCraft.GoogleDrive.signIn(cid, {
+          forceAccountSelect: StageCraft.GoogleDrive.isSignedIn()
+        });
         updateGoogleDriveDialogUI();
         gdMode = 'mydrive';
         gdBreadcrumbs = [{ id: 'root', name: 'My Drive' }];

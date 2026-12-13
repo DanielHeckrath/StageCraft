@@ -69,8 +69,14 @@
           ui.saveStatus = 'Saved locally (Google Drive sign-in expired)';
         } else {
           const filesMap = StageCraft.Storage.serializeToFolderFiles(project);
-          await StageCraft.GoogleDrive.writeProjectToFolder(null, filesMap);
-          ui.saveStatus = computeStatusLabel();
+          const meta = JSON.parse(filesMap['project.json']);
+          const linkedInfo = StageCraft.GoogleDrive.getLinkedInfo();
+          if (linkedInfo && linkedInfo.lastSyncedHash && meta.contentHash && linkedInfo.lastSyncedHash === meta.contentHash) {
+            ui.saveStatus = computeStatusLabel();
+          } else {
+            await StageCraft.GoogleDrive.writeProjectToFolder(null, filesMap);
+            ui.saveStatus = computeStatusLabel();
+          }
         }
       } catch (e) {
         ui.saveStatus = 'Saved locally (Google Drive sync error)';

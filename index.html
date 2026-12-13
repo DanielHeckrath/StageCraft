@@ -382,6 +382,17 @@
             <button type="submit" class="btn btn-sm btn-secondary">Connect by Link</button>
           </form>
         </div>
+
+        <div id="gd-sync-progress" class="gd-sync-progress hidden" role="status" aria-live="polite">
+          <div class="gd-sync-progress-head">
+            <span class="gd-spinner" aria-hidden="true"></span>
+            <span id="gd-sync-progress-label">Syncing with Google Drive…</span>
+            <span id="gd-sync-progress-pct" class="muted small ml-auto"></span>
+          </div>
+          <div class="gd-progress-track">
+            <div id="gd-sync-progress-bar" class="gd-progress-bar" style="width: 0%"></div>
+          </div>
+        </div>
       </div>
       <div class="dialog-footer">
         <button type="button" class="btn btn-ghost" data-close-dialog>Close</button>

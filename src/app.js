@@ -421,11 +421,67 @@
     }
   }
 
-  async function connectGoogleDriveFolder(folderId) {
+  let gdSyncInFlight = false;
+
+  function setGoogleDriveSyncing(busy, progress, activeBtn) {
+    gdSyncInFlight = !!busy;
+    const dlg = document.getElementById('dialog-gdrive');
+    const progBox = document.getElementById('gd-sync-progress');
+    const progLbl = document.getElementById('gd-sync-progress-label');
+    const progPct = document.getElementById('gd-sync-progress-pct');
+    const progBar = document.getElementById('gd-sync-progress-bar');
+
+    if (progBox) progBox.classList.toggle('hidden', !busy);
+    if (busy && progress) {
+      if (progLbl && progress.message) progLbl.textContent = progress.message;
+      const hasTotals = progress.total > 0;
+      const pct = hasTotals ? Math.max(0, Math.min(100, Math.round((progress.completed / progress.total) * 100))) : 0;
+      if (progPct) progPct.textContent = hasTotals ? pct + '%' : '';
+      if (progBar) {
+        progBar.classList.toggle('is-indeterminate', !hasTotals);
+        progBar.style.width = hasTotals ? pct + '%' : '40%';
+      }
+    } else if (!busy && progBar) {
+      progBar.classList.remove('is-indeterminate');
+      progBar.style.width = '0%';
+      if (progPct) progPct.textContent = '';
+    }
+
+    if (dlg) {
+      dlg
+        .querySelectorAll('[data-gd-select], [data-gd-open], #gd-new-folder-btn, #gd-direct-form button, #gd-signin-btn, [data-close-dialog], [data-gd-mode]')
+        .forEach(function (btn) {
+          btn.disabled = !!busy;
+        });
+    }
+
+    if (activeBtn) {
+      if (busy) {
+        if (!activeBtn.dataset.origText) activeBtn.dataset.origText = activeBtn.textContent;
+        activeBtn.innerHTML = '<span class="gd-spinner gd-spinner-xs" aria-hidden="true"></span> Syncing…';
+      } else {
+        activeBtn.textContent = activeBtn.dataset.origText || 'Select';
+      }
+    }
+  }
+
+  async function connectGoogleDriveFolder(folderId, activeBtn) {
+    if (gdSyncInFlight) return;
+    setGoogleDriveSyncing(
+      true,
+      { phase: 'inspecting', message: 'Connecting to Google Drive…', completed: 0, total: 0 },
+      activeBtn
+    );
     try {
       await StageCraft.Storage.unlinkFolder();
-      const res = await StageCraft.GoogleDrive.linkFolder(folderId, StageCraft.Store.getState().project);
-      if (res.action === 'loaded' || !StageCraft.Store.getState().project) {
+      const res = await StageCraft.GoogleDrive.linkFolder(
+        folderId,
+        StageCraft.Store.getState().project,
+        function (progress) {
+          setGoogleDriveSyncing(true, progress, activeBtn);
+        }
+      );
+      if (res.action === 'loaded' || (!StageCraft.Store.getState().project && res.project)) {
         StageCraft.Store.initProject(res.project, { save: false });
       }
       StageCraft.Store.setSyncConnection({
@@ -435,7 +491,14 @@
       });
       closeOnboardingIfOpen();
       document.getElementById('dialog-gdrive').close();
-      if (res.readOnly) {
+      if (res.action === 'up-to-date') {
+        showToast(
+          res.readOnly
+            ? 'Connected read-only Google Drive folder "' + res.folderName + '" (already up to date).'
+            : 'Already up to date with Google Drive "' + res.folderName + '" (skipped full sync).',
+          'info'
+        );
+      } else if (res.readOnly) {
         showToast('Connected read-only Google Drive folder "' + res.folderName + '". Editing disabled.', 'info');
       } else {
         showToast(
@@ -445,6 +508,8 @@
       }
     } catch (err) {
       showToast(err.message || 'Could not connect Google Drive folder.', 'error');
+    } finally {
+      setGoogleDriveSyncing(false, null, activeBtn);
     }
   }
 
@@ -697,14 +762,22 @@
         if (!StageCraft.GoogleDrive.isSignedIn()) {
           await StageCraft.GoogleDrive.signIn();
         }
-        const res = await StageCraft.GoogleDrive.refreshLinkedFolder();
-        StageCraft.Store.initProject(res.project, { save: false });
+        const currProject = StageCraft.Store.getState().project;
+        const res = await StageCraft.GoogleDrive.refreshLinkedFolder(currProject);
+        if (res.action === 'loaded') {
+          StageCraft.Store.initProject(res.project, { save: false });
+        }
         StageCraft.Store.setSyncConnection({
           backend: 'gdrive',
           folderName: res.folderName,
           readOnly: res.readOnly
         });
-        showToast('Refreshed production from Google Drive "' + res.folderName + '".', 'success');
+        showToast(
+          res.action === 'up-to-date'
+            ? 'Already up to date with Google Drive "' + res.folderName + '".'
+            : 'Refreshed production from Google Drive "' + res.folderName + '".',
+          res.action === 'up-to-date' ? 'info' : 'success'
+        );
       } catch (err) {
         showToast(err.message || 'Could not refresh from Google Drive.', 'error');
       }
@@ -986,7 +1059,7 @@
     document.getElementById('gd-folder-list').addEventListener('click', function (e) {
       const selBtn = e.target.closest('[data-gd-select]');
       if (selBtn) {
-        connectGoogleDriveFolder(selBtn.getAttribute('data-gd-select'));
+        connectGoogleDriveFolder(selBtn.getAttribute('data-gd-select'), selBtn);
         return;
       }
       const openBtn = e.target.closest('[data-gd-open]');
@@ -1019,6 +1092,10 @@
         return;
       }
       connectGoogleDriveFolder(id);
+    });
+
+    document.getElementById('dialog-gdrive').addEventListener('cancel', function (e) {
+      if (gdSyncInFlight) e.preventDefault();
     });
 
     document.getElementById('dialog-gdrive').addEventListener('close', function () {

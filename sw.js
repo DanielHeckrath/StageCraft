@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stagecraft-offline-v15';
+const CACHE_NAME = 'stagecraft-offline-v16';
 const ASSETS = [
   './',
   './index.html',

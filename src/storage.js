@@ -84,6 +84,31 @@
     }
   }
 
+  function fnv1a64Hex(str) {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 ^= c;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= (c + (i & 0xff));
+      h2 = Math.imul(h2, 0x01000193);
+    }
+    return 'fnv1a64:' + (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function computeFilesHash(metaCore, filesMap) {
+    const keys = Object.keys(filesMap).filter(function (k) {
+      return k !== 'project.json';
+    }).sort();
+    const parts = [JSON.stringify(metaCore)];
+    for (let i = 0; i < keys.length; i++) {
+      parts.push(keys[i] + '\n' + filesMap[keys[i]]);
+    }
+    return fnv1a64Hex(parts.join('\u0000'));
+  }
+
   /**
    * Serialize the full project into a portable multi-file folder map:
    * - project.json
@@ -95,21 +120,6 @@
    */
   function serializeToFolderFiles(project) {
     const files = {};
-
-    files['project.json'] = JSON.stringify(
-      {
-        version: project.version || 1,
-        title: project.title || 'Untitled Production',
-        updatedAt: new Date().toISOString(),
-        stage: project.stage,
-        scriptFilename: (project.script && project.script.filename) || '',
-        sceneOrder: (project.scenes || []).map(function (s) {
-          return s.id;
-        })
-      },
-      null,
-      2
-    );
 
     files['cast.json'] = JSON.stringify(
       {
@@ -144,7 +154,7 @@
         title: note.title || 'Untitled Note',
         category: note.category || 'Blocking',
         sceneId: note.sceneId || '',
-        updatedAt: note.updatedAt || new Date().toISOString()
+        updatedAt: note.updatedAt || ''
       };
     });
 
@@ -154,7 +164,34 @@
       files['script.fountain'] = project.script.text;
     }
 
+    const metaCore = {
+      version: project.version || 1,
+      title: project.title || 'Untitled Production',
+      stage: project.stage,
+      scriptFilename: (project.script && project.script.filename) || '',
+      sceneOrder: (project.scenes || []).map(function (s) {
+        return s.id;
+      })
+    };
+    const contentHash = computeFilesHash(metaCore, files);
+
+    files['project.json'] = JSON.stringify(
+      Object.assign({}, metaCore, {
+        updatedAt: project.updatedAt || new Date().toISOString(),
+        contentHash: contentHash
+      }),
+      null,
+      2
+    );
+
     return files;
+  }
+
+  function computeProjectHash(project) {
+    if (!project) return '';
+    const files = serializeToFolderFiles(project);
+    const meta = JSON.parse(files['project.json']);
+    return meta.contentHash || '';
   }
 
   /**
@@ -260,6 +297,7 @@
       version: projMeta.version || 1,
       title: projMeta.title || base.title,
       updatedAt: projMeta.updatedAt || new Date().toISOString(),
+      contentHash: projMeta.contentHash || '',
       stage: Object.assign({}, base.stage, projMeta.stage || {}),
       actors: Array.isArray(castData.actors) ? castData.actors : [],
       characters: Array.isArray(castData.characters) ? castData.characters : [],
@@ -484,6 +522,7 @@
     },
 
     serializeToFolderFiles: serializeToFolderFiles,
-    deserializeFromFolderFiles: deserializeFromFolderFiles
+    deserializeFromFolderFiles: deserializeFromFolderFiles,
+    computeProjectHash: computeProjectHash
   };
 })(window);

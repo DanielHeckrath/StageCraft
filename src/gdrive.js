@@ -249,11 +249,48 @@
     };
   }
 
-  async function readProjectFromFolder(folderId) {
-    const info = await inspectFolderAccess(folderId);
-    const filesMap = {};
+  function emitProgress(onProgress, phase, message, completed, total) {
+    if (typeof onProgress === 'function') {
+      try {
+        onProgress({
+          phase: phase,
+          message: message,
+          completed: completed || 0,
+          total: total || 0
+        });
+      } catch (e) {
+        // Ignore UI callback errors
+      }
+    }
+  }
 
-    const rootEntries = info.rootChildren;
+  function isLocalUpToDate(folderId, remoteMeta, currentProject) {
+    if (!currentProject || !remoteMeta) return false;
+    const localHash = StageCraft.Storage.computeProjectHash(currentProject);
+    if (remoteMeta.contentHash && typeof remoteMeta.contentHash === 'string') {
+      return remoteMeta.contentHash === localHash;
+    }
+    return !!(
+      linkedMeta &&
+      linkedMeta.folderId === folderId &&
+      linkedMeta.lastSyncedUpdatedAt &&
+      remoteMeta.updatedAt &&
+      linkedMeta.lastSyncedUpdatedAt === remoteMeta.updatedAt &&
+      currentProject.updatedAt === remoteMeta.updatedAt
+    );
+  }
+
+  async function readProjectFromFolder(folderId, onProgress, preloadedInfo) {
+    let info = preloadedInfo;
+    if (!info) {
+      emitProgress(onProgress, 'inspecting', 'Checking folder permissions…', 0, 1);
+      info = await inspectFolderAccess(folderId);
+    }
+
+    const filesMap = {};
+    const toDownload = [];
+    const rootEntries = info.rootChildren || [];
+
     for (let i = 0; i < rootEntries.length; i++) {
       const entry = rootEntries[i];
       if (entry.mimeType === FOLDER_MIME && (entry.name === 'scenes' || entry.name === 'notes')) {
@@ -261,15 +298,35 @@
         for (let j = 0; j < subFiles.length; j++) {
           const sf = subFiles[j];
           if (sf.mimeType !== FOLDER_MIME && (sf.name.endsWith('.json') || sf.name.endsWith('.md'))) {
-            filesMap[entry.name + '/' + sf.name] = await downloadFileText(sf.id);
+            toDownload.push({ relPath: entry.name + '/' + sf.name, fileId: sf.id });
           }
         }
       } else if (
         entry.mimeType !== FOLDER_MIME &&
         (entry.name.endsWith('.json') || entry.name.endsWith('.md') || entry.name.endsWith('.fountain'))
       ) {
-        filesMap[entry.name] = await downloadFileText(entry.id);
+        if (entry.name === 'project.json' && info.projectJsonText != null) {
+          filesMap['project.json'] = info.projectJsonText;
+        } else {
+          toDownload.push({ relPath: entry.name, fileId: entry.id });
+        }
       }
+    }
+
+    const total = toDownload.length;
+    if (total === 0) {
+      emitProgress(onProgress, 'downloading', 'Reading folder contents…', 1, 1);
+    }
+    for (let k = 0; k < total; k++) {
+      const item = toDownload[k];
+      emitProgress(
+        onProgress,
+        'downloading',
+        'Downloading ' + item.relPath + ' (' + (k + 1) + '/' + total + ')…',
+        k + 1,
+        total
+      );
+      filesMap[item.relPath] = await downloadFileText(item.fileId);
     }
 
     return {
@@ -330,13 +387,14 @@
     );
   }
 
-  async function writeProjectToFolder(folderId, filesMap) {
+  async function writeProjectToFolder(folderId, filesMap, onProgress) {
     const targetId = folderId || (linkedMeta && linkedMeta.folderId);
     if (!targetId) throw new Error('No Google Drive folder linked.');
     if (linkedMeta && linkedMeta.folderId === targetId && linkedMeta.readOnly) {
       throw new Error('Google Drive folder is read-only.');
     }
 
+    emitProgress(onProgress, 'uploading', 'Preparing Google Drive folder…', 0, 1);
     const rootChildren = await listDriveChildren("'" + escQ(targetId) + "' in parents and trashed = false");
     const rootByName = {};
     const subFolders = {};
@@ -363,11 +421,23 @@
       return subChildrenCache[subName];
     }
 
-    const paths = Object.keys(filesMap);
+    // Write project.json last so contentHash & updatedAt act as commit marker
+    const paths = Object.keys(filesMap).sort(function (a, b) {
+      if (a === 'project.json') return 1;
+      if (b === 'project.json') return -1;
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
     const activeSubFiles = { scenes: {}, notes: {} };
 
     for (let i = 0; i < paths.length; i++) {
       const relPath = paths[i];
+      emitProgress(
+        onProgress,
+        'uploading',
+        'Uploading ' + relPath + ' (' + (i + 1) + '/' + paths.length + ')…',
+        i + 1,
+        paths.length
+      );
       const content = filesMap[relPath];
       const mime = mimeForPath(relPath);
       const parts = relPath.split('/');
@@ -405,20 +475,67 @@
       }
     }
 
+    if (filesMap['project.json'] && linkedMeta && linkedMeta.folderId === targetId) {
+      try {
+        const writtenMeta = JSON.parse(filesMap['project.json']);
+        saveLinkedMeta(Object.assign({}, linkedMeta, {
+          lastSyncedHash: writtenMeta.contentHash || '',
+          lastSyncedUpdatedAt: writtenMeta.updatedAt || ''
+        }));
+      } catch (e) {
+        // Ignore parse error
+      }
+    }
+
     return true;
   }
 
-  async function linkFolder(folderId, currentProject) {
-    const result = await readProjectFromFolder(folderId);
-    saveLinkedMeta({
-      folderId: result.folderId,
-      folderName: result.folderName,
-      readOnly: result.readOnly
-    });
+  async function linkFolder(folderId, currentProject, onProgress) {
+    emitProgress(onProgress, 'inspecting', 'Checking Google Drive folder…', 1, 5);
+    const info = await inspectFolderAccess(folderId);
+    const projectFile = (info.rootChildren || []).find(function (f) { return f.name === 'project.json'; });
 
-    if (result.filesMap['project.json']) {
+    if (projectFile) {
+      emitProgress(onProgress, 'checking', 'Checking remote state version…', 2, 5);
+      const projectJsonText = await downloadFileText(projectFile.id);
+      let remoteMeta = null;
+      try {
+        remoteMeta = JSON.parse(projectJsonText);
+      } catch (e) {
+        remoteMeta = null;
+      }
+
+      if (isLocalUpToDate(info.folder.id, remoteMeta, currentProject)) {
+        const hash = (remoteMeta && remoteMeta.contentHash) || StageCraft.Storage.computeProjectHash(currentProject);
+        saveLinkedMeta({
+          folderId: info.folder.id,
+          folderName: info.folder.name,
+          readOnly: info.readOnly,
+          lastSyncedHash: hash,
+          lastSyncedUpdatedAt: (remoteMeta && remoteMeta.updatedAt) || ''
+        });
+        emitProgress(onProgress, 'done', 'Already up to date!', 5, 5);
+        return {
+          action: 'up-to-date',
+          folderId: info.folder.id,
+          folderName: info.folder.name,
+          readOnly: info.readOnly,
+          project: currentProject
+        };
+      }
+
+      const preloaded = Object.assign({}, info, { projectJsonText: projectJsonText });
+      const result = await readProjectFromFolder(info.folder.id, onProgress, preloaded);
       const loaded = StageCraft.Storage.deserializeFromFolderFiles(result.filesMap);
       await StageCraft.Storage.saveCachedProject(loaded);
+      saveLinkedMeta({
+        folderId: result.folderId,
+        folderName: result.folderName,
+        readOnly: result.readOnly,
+        lastSyncedHash: loaded.contentHash || StageCraft.Storage.computeProjectHash(loaded),
+        lastSyncedUpdatedAt: loaded.updatedAt || ''
+      });
+      emitProgress(onProgress, 'done', 'Sync complete!', 1, 1);
       return {
         action: 'loaded',
         folderId: result.folderId,
@@ -428,39 +545,95 @@
       };
     }
 
-    if (result.readOnly) {
+    if (info.readOnly) {
       throw new Error('This Google Drive folder is read-only and does not contain a StageCraft project (project.json) yet.');
     }
 
-    const projToWrite = currentProject || StageCraft.createEmptyProject(result.folderName || 'New Theater Production');
+    const projToWrite = currentProject || StageCraft.createEmptyProject(info.folder.name || 'New Theater Production');
     const filesMap = StageCraft.Storage.serializeToFolderFiles(projToWrite);
-    await writeProjectToFolder(result.folderId, filesMap);
+    await writeProjectToFolder(info.folder.id, filesMap, onProgress);
     await StageCraft.Storage.saveCachedProject(projToWrite);
+
+    let writtenMeta = {};
+    try {
+      writtenMeta = JSON.parse(filesMap['project.json']);
+    } catch (e) {
+      writtenMeta = {};
+    }
+    saveLinkedMeta({
+      folderId: info.folder.id,
+      folderName: info.folder.name,
+      readOnly: false,
+      lastSyncedHash: writtenMeta.contentHash || '',
+      lastSyncedUpdatedAt: writtenMeta.updatedAt || ''
+    });
+    emitProgress(onProgress, 'done', 'Initialized Google Drive folder!', 1, 1);
     return {
       action: 'initialized',
-      folderId: result.folderId,
-      folderName: result.folderName,
+      folderId: info.folder.id,
+      folderName: info.folder.name,
       readOnly: false,
       project: projToWrite
     };
   }
 
-  async function refreshLinkedFolder() {
+  async function refreshLinkedFolder(currentProject, onProgress) {
+    if (typeof currentProject === 'function') {
+      onProgress = currentProject;
+      currentProject = null;
+    }
     if (!linkedMeta || !linkedMeta.folderId) {
       throw new Error('No Google Drive folder is linked.');
     }
-    const result = await readProjectFromFolder(linkedMeta.folderId);
+    emitProgress(onProgress, 'inspecting', 'Checking Google Drive folder…', 1, 3);
+    const info = await inspectFolderAccess(linkedMeta.folderId);
+    const projectFile = (info.rootChildren || []).find(function (f) { return f.name === 'project.json'; });
+    if (!projectFile) {
+      throw new Error('Linked Google Drive folder does not contain project.json.');
+    }
+
+    emitProgress(onProgress, 'checking', 'Checking remote state version…', 2, 3);
+    const projectJsonText = await downloadFileText(projectFile.id);
+    let remoteMeta = null;
+    try {
+      remoteMeta = JSON.parse(projectJsonText);
+    } catch (e) {
+      remoteMeta = null;
+    }
+
+    if (isLocalUpToDate(info.folder.id, remoteMeta, currentProject)) {
+      const hash = (remoteMeta && remoteMeta.contentHash) || StageCraft.Storage.computeProjectHash(currentProject);
+      saveLinkedMeta({
+        folderId: info.folder.id,
+        folderName: info.folder.name,
+        readOnly: info.readOnly,
+        lastSyncedHash: hash,
+        lastSyncedUpdatedAt: (remoteMeta && remoteMeta.updatedAt) || ''
+      });
+      emitProgress(onProgress, 'done', 'Already up to date!', 3, 3);
+      return {
+        action: 'up-to-date',
+        folderId: info.folder.id,
+        folderName: info.folder.name,
+        readOnly: info.readOnly,
+        project: currentProject
+      };
+    }
+
+    const preloaded = Object.assign({}, info, { projectJsonText: projectJsonText });
+    const result = await readProjectFromFolder(info.folder.id, onProgress, preloaded);
+    const loaded = StageCraft.Storage.deserializeFromFolderFiles(result.filesMap);
+    await StageCraft.Storage.saveCachedProject(loaded);
     saveLinkedMeta({
       folderId: result.folderId,
       folderName: result.folderName,
-      readOnly: result.readOnly
+      readOnly: result.readOnly,
+      lastSyncedHash: loaded.contentHash || StageCraft.Storage.computeProjectHash(loaded),
+      lastSyncedUpdatedAt: loaded.updatedAt || ''
     });
-    if (!result.filesMap['project.json']) {
-      throw new Error('Linked Google Drive folder does not contain project.json.');
-    }
-    const loaded = StageCraft.Storage.deserializeFromFolderFiles(result.filesMap);
-    await StageCraft.Storage.saveCachedProject(loaded);
+    emitProgress(onProgress, 'done', 'Refresh complete!', 1, 1);
     return {
+      action: 'loaded',
       folderId: result.folderId,
       folderName: result.folderName,
       readOnly: result.readOnly,

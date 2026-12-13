@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stagecraft-offline-v12';
+const CACHE_NAME = 'stagecraft-offline-v13';
 const ASSETS = [
   './',
   './index.html',
@@ -45,6 +45,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin) return;
   event.respondWith(
     fetch(event.request).then((res) => {
       if (res && res.status === 200 && res.type === 'basic') {

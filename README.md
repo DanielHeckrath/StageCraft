@@ -23,6 +23,15 @@ Then open `http://localhost:8080` in Chrome or Edge to:
   - `scenes/<sceneId>.json` — Individual scene blocking, beats, props, and cues
   - `notes/index.json` & `notes/<noteId>.md` — Rehearsal notes in Markdown
 
+### Option 3: Hosting on GitHub Pages
+StageCraft uses relative asset paths (`./`), a `.nojekyll` marker, and a subpath-scoped PWA manifest and Service Worker so it works automatically at `https://<username>.github.io/<repo>/`.
+
+1. Push this repository to GitHub (on the `main` branch).
+2. In your GitHub repository, go to **Settings → Pages**.
+3. Under **Build and deployment → Source**, choose **GitHub Actions** (recommended — uses `.github/workflows/deploy-pages.yml` automatically on every push to `main`).
+   - Alternatively, you can choose **Deploy from a branch** (`main` / `/ (root)`), which is also supported via `.nojekyll`.
+4. Once deployed, open `https://<username>.github.io/<repo>/` on desktop or mobile (it caches offline automatically via the Service Worker).
+
 ## Key Features
 - **Blocking Planner**: Editable stage dimensions (`m` / `ft`), 9 stage zones (`UL`, `UC`, `UR`, `CL`, `C`, `CR`, `DL`, `DC`, `DR`), uniquely colored characters with independent **walking direction** arrows and **looking direction** sight cones, editable fixed props (6 shapes + resize/rotate handles), 24 mobile prop icons, beat-level **Voice Cues** & **Light Cues**, and smooth animated transitions between beats.
 - **Read-Only Single-Scene Mode**: Lock the Blocking view to a single scene (`?mode=readonly&scene=<id>` or via the **Read-Only Scene** button) to inspect cues and play beat animations safely during rehearsal without accidental edits.

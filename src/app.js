@@ -867,7 +867,7 @@
 
     // Register offline Service Worker when served over HTTP/HTTPS
     if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      navigator.serviceWorker.register('./sw.js').catch(function () {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {
         // Ignore registration errors in restricted contexts
       });
     }

@@ -325,8 +325,49 @@
       if (StageCraft.GoogleDrive.isSignedIn()) {
         loadGoogleDriveFolders();
       }
+    },
+
+    openOnboardingDialog: function () {
+      const dlg = document.getElementById('dialog-onboarding');
+      if (!dlg) return;
+      const localDesc = document.getElementById('onb-local-desc');
+      if (localDesc) {
+        localDesc.textContent = StageCraft.Storage.isFileSystemAccessSupported()
+          ? 'Sync directly with a folder on your device so you can transfer it between devices.'
+          : 'Import a project folder from disk (live folder sync requires Chrome/Edge).';
+      }
+      if (!dlg.open) dlg.showModal();
     }
   };
+
+  function closeOnboardingIfOpen() {
+    const dlg = document.getElementById('dialog-onboarding');
+    if (dlg && dlg.open) dlg.close();
+  }
+
+  async function linkLocalFolderFlow(fromOnboarding) {
+    if (fromOnboarding && !StageCraft.Storage.isFileSystemAccessSupported()) {
+      document.getElementById('input-import-folder').click();
+      return;
+    }
+    try {
+      StageCraft.GoogleDrive.unlink();
+      const res = await StageCraft.Storage.linkFolder(StageCraft.Store.getState().project);
+      if (res.action === 'loaded' || !StageCraft.Store.getState().project) {
+        StageCraft.Store.initProject(res.project, { save: false });
+      }
+      StageCraft.Store.setLinkedFolderName(res.folderName);
+      closeOnboardingIfOpen();
+      if (res.action === 'loaded') {
+        showToast('Loaded production from folder "' + res.folderName + '".', 'success');
+      } else {
+        showToast('Initialized & synced files to folder "' + res.folderName + '".', 'success');
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      showToast(err.message || 'Could not link folder.', 'error');
+    }
+  }
 
   let gdMode = 'mydrive';
   let gdBreadcrumbs = [{ id: 'root', name: 'My Drive' }];
@@ -384,7 +425,7 @@
     try {
       await StageCraft.Storage.unlinkFolder();
       const res = await StageCraft.GoogleDrive.linkFolder(folderId, StageCraft.Store.getState().project);
-      if (res.action === 'loaded') {
+      if (res.action === 'loaded' || !StageCraft.Store.getState().project) {
         StageCraft.Store.initProject(res.project, { save: false });
       }
       StageCraft.Store.setSyncConnection({
@@ -392,6 +433,7 @@
         folderName: res.folderName,
         readOnly: res.readOnly
       });
+      closeOnboardingIfOpen();
       document.getElementById('dialog-gdrive').close();
       if (res.readOnly) {
         showToast('Connected read-only Google Drive folder "' + res.folderName + '". Editing disabled.', 'info');
@@ -688,22 +730,9 @@
       showToast('Disconnected Google Drive. Local editing restored.', 'info');
     });
 
-    document.getElementById('act-link-folder').addEventListener('click', async function () {
+    document.getElementById('act-link-folder').addEventListener('click', function () {
       folderMenu.classList.add('hidden');
-      try {
-        StageCraft.GoogleDrive.unlink();
-        const res = await StageCraft.Storage.linkFolder(StageCraft.Store.getState().project);
-        StageCraft.Store.setLinkedFolderName(res.folderName);
-        if (res.action === 'loaded') {
-          StageCraft.Store.initProject(res.project, { save: false });
-          showToast('Loaded production from folder "' + res.folderName + '".', 'success');
-        } else {
-          showToast('Initialized & synced files to folder "' + res.folderName + '".', 'success');
-        }
-      } catch (err) {
-        if (err && err.name === 'AbortError') return;
-        showToast(err.message || 'Could not link folder.', 'error');
-      }
+      linkLocalFolderFlow(false);
     });
 
     document.getElementById('act-save-folder-now').addEventListener('click', async function () {
@@ -735,6 +764,7 @@
       try {
         const proj = await StageCraft.Storage.importDirectoryFileList(e.target.files);
         StageCraft.Store.initProject(proj, { save: true });
+        closeOnboardingIfOpen();
         showToast('Imported production from folder.', 'success');
       } catch (err) {
         showToast(err.message || 'Failed to import folder.', 'error');
@@ -753,6 +783,7 @@
       try {
         const proj = await StageCraft.Storage.importZipFile(e.target.files[0]);
         StageCraft.Store.initProject(proj, { save: true });
+        closeOnboardingIfOpen();
         showToast('Imported production from .zip archive.', 'success');
       } catch (err) {
         showToast(err.message || 'Failed to import .zip file.', 'error');
@@ -970,7 +1001,8 @@
 
     document.getElementById('gd-new-folder-btn').addEventListener('click', async function () {
       const curr = gdBreadcrumbs[gdBreadcrumbs.length - 1];
-      const title = (StageCraft.Store.getState().project.title || 'StageCraft Production').trim();
+      const currProj = StageCraft.Store.getState().project;
+      const title = ((currProj && currProj.title) || 'StageCraft Production').trim();
       try {
         const created = await StageCraft.GoogleDrive.createFolder(title, curr.id);
         await connectGoogleDriveFolder(created.id);
@@ -988,6 +1020,39 @@
       }
       connectGoogleDriveFolder(id);
     });
+
+    document.getElementById('dialog-gdrive').addEventListener('close', function () {
+      if (!StageCraft.Store.getState().project) {
+        App.openOnboardingDialog();
+      }
+    });
+
+    // Onboarding Dialog events
+    const onbDlg = document.getElementById('dialog-onboarding');
+    if (onbDlg) {
+      onbDlg.addEventListener('cancel', function (e) {
+        if (!StageCraft.Store.getState().project) {
+          e.preventDefault();
+        }
+      });
+      document.getElementById('onb-connect-gdrive').addEventListener('click', function () {
+        closeOnboardingIfOpen();
+        App.openGoogleDriveDialog();
+      });
+      document.getElementById('onb-link-local').addEventListener('click', function () {
+        linkLocalFolderFlow(true);
+      });
+      document.getElementById('onb-load-sample').addEventListener('click', function () {
+        StageCraft.Store.initProject(StageCraft.createDemoProject(), { save: true });
+        closeOnboardingIfOpen();
+        showToast('Loaded sample production.', 'success');
+      });
+      document.getElementById('onb-start-blank').addEventListener('click', function () {
+        StageCraft.Store.initProject(StageCraft.createEmptyProject('New Theater Production'), { save: true });
+        closeOnboardingIfOpen();
+        showToast('Started a blank production.', 'info');
+      });
+    }
 
     // Keyboard shortcuts
     document.addEventListener('keydown', function (e) {
@@ -1081,31 +1146,39 @@
     bindGlobalEvents();
 
     let project = await StageCraft.Storage.loadCachedProject();
-    let isFirstRun = false;
-    if (!project) {
-      project = StageCraft.createDemoProject();
-      isFirstRun = true;
-    }
-
     const params = new URLSearchParams(window.location.search);
     const roMode = params.get('mode') === 'readonly';
-    const roSceneId = roMode ? (params.get('scene') || (project.scenes[0] && project.scenes[0].id)) : null;
 
-    StageCraft.Store.initProject(project, {
-      save: isFirstRun,
-      readOnlySceneId: roSceneId
-    });
+    if (!project) {
+      if (roMode) {
+        project = StageCraft.createDemoProject();
+        const roSceneId = params.get('scene') || (project.scenes[0] && project.scenes[0].id);
+        StageCraft.Store.initProject(project, {
+          save: false,
+          readOnlySceneId: roSceneId
+        });
+      } else {
+        App.openOnboardingDialog();
+      }
+    } else {
+      const roSceneId = roMode ? (params.get('scene') || (project.scenes[0] && project.scenes[0].id)) : null;
 
-    const folderName = await StageCraft.Storage.restoreLinkedHandleInfo();
-    const gdInfo = StageCraft.GoogleDrive ? StageCraft.GoogleDrive.getLinkedInfo() : null;
-    if (gdInfo) {
-      StageCraft.Store.setSyncConnection({
-        backend: 'gdrive',
-        folderName: gdInfo.folderName,
-        readOnly: gdInfo.readOnly
+      StageCraft.Store.initProject(project, {
+        save: false,
+        readOnlySceneId: roSceneId
       });
-    } else if (folderName) {
-      StageCraft.Store.setLinkedFolderName(folderName);
+
+      const folderName = await StageCraft.Storage.restoreLinkedHandleInfo();
+      const gdInfo = StageCraft.GoogleDrive ? StageCraft.GoogleDrive.getLinkedInfo() : null;
+      if (gdInfo) {
+        StageCraft.Store.setSyncConnection({
+          backend: 'gdrive',
+          folderName: gdInfo.folderName,
+          readOnly: gdInfo.readOnly
+        });
+      } else if (folderName) {
+        StageCraft.Store.setLinkedFolderName(folderName);
+      }
     }
 
     // Register offline Service Worker when served over HTTP/HTTPS

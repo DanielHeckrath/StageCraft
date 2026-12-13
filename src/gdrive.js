@@ -432,14 +432,16 @@
       throw new Error('This Google Drive folder is read-only and does not contain a StageCraft project (project.json) yet.');
     }
 
-    const filesMap = StageCraft.Storage.serializeToFolderFiles(currentProject);
+    const projToWrite = currentProject || StageCraft.createEmptyProject(result.folderName || 'New Theater Production');
+    const filesMap = StageCraft.Storage.serializeToFolderFiles(projToWrite);
     await writeProjectToFolder(result.folderId, filesMap);
+    await StageCraft.Storage.saveCachedProject(projToWrite);
     return {
       action: 'initialized',
       folderId: result.folderId,
       folderName: result.folderName,
       readOnly: false,
-      project: currentProject
+      project: projToWrite
     };
   }
 

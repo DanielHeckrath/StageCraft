@@ -403,8 +403,10 @@
         await this.saveCachedProject(loaded);
         return { action: 'loaded', folderName: handle.name, project: loaded };
       } else {
-        await this.writeProjectToLinkedFolder(currentProject);
-        return { action: 'initialized', folderName: handle.name, project: currentProject };
+        const projToWrite = currentProject || StageCraft.createEmptyProject(handle.name || 'New Theater Production');
+        await this.writeProjectToLinkedFolder(projToWrite);
+        await this.saveCachedProject(projToWrite);
+        return { action: 'initialized', folderName: handle.name, project: projToWrite };
       }
     },
 

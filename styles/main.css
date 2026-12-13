@@ -2275,3 +2275,54 @@ kbd {
   padding: 1px 6px;
   border-radius: 999px;
 }
+
+/* Onboarding Dialog */
+.app-dialog-md {
+  width: min(520px, 94vw);
+}
+.onboarding-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.onboarding-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+.onboarding-card:hover {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface-2));
+}
+.onboarding-card:active {
+  transform: translateY(1px);
+}
+.onboarding-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(77, 166, 255, 0.14);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+.onboarding-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.onboarding-footer {
+  justify-content: center;
+}

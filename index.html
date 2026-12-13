@@ -34,8 +34,8 @@
         <div class="brand">
           <span class="brand-logo" aria-hidden="true"></span>
           <div class="brand-text">
-            <input id="project-title-input" class="project-title-input" type="text" aria-label="Production Title" value="The Glass Conservatory">
-            <span id="save-status-badge" class="save-status" title="Local storage status">Saved locally</span>
+            <input id="project-title-input" class="project-title-input" type="text" aria-label="Production Title" value="" placeholder="No production loaded">
+            <span id="save-status-badge" class="save-status" title="Local storage status">No production loaded</span>
           </div>
         </div>
         <nav class="main-nav" aria-label="Primary Views">
@@ -385,6 +385,44 @@
       </div>
       <div class="dialog-footer">
         <button type="button" class="btn btn-ghost" data-close-dialog>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Onboarding / Welcome Dialog -->
+  <dialog id="dialog-onboarding" class="app-dialog app-dialog-md">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2>Welcome to StageCraft</h2>
+      </div>
+      <div class="dialog-body">
+        <p class="muted">Choose how you want to open or start your theater production.</p>
+        <div class="onboarding-options">
+          <button type="button" class="onboarding-card" id="onb-connect-gdrive">
+            <span class="onboarding-icon" data-ui-icon="folder"></span>
+            <div class="onboarding-card-body">
+              <strong>Connect Google Drive Folder</strong>
+              <span class="muted small">Sync with a shared Google Drive folder. Read-only folders automatically open in view-only mode.</span>
+            </div>
+          </button>
+          <button type="button" class="onboarding-card" id="onb-link-local">
+            <span class="onboarding-icon" data-ui-icon="folder"></span>
+            <div class="onboarding-card-body">
+              <strong>Link Local Folder</strong>
+              <span id="onb-local-desc" class="muted small">Sync directly with a folder on your device so you can transfer it between devices.</span>
+            </div>
+          </button>
+          <button type="button" class="onboarding-card" id="onb-load-sample">
+            <span class="onboarding-icon" data-ui-icon="play"></span>
+            <div class="onboarding-card-body">
+              <strong>Load Sample Production</strong>
+              <span class="muted small">Explore StageCraft with &ldquo;The Glass Conservatory&rdquo; (blocking, Fountain script, cast schedule &amp; notes).</span>
+            </div>
+          </button>
+        </div>
+      </div>
+      <div class="dialog-footer onboarding-footer">
+        <button type="button" class="btn btn-ghost btn-sm" id="onb-start-blank">Start Blank Production (Browser Only)</button>
       </div>
     </div>
   </dialog>

@@ -37,8 +37,16 @@
     shell.classList.toggle('is-readonly', !!state.ui.readOnly);
 
     const titleInp = document.getElementById('project-title-input');
-    if (titleInp && document.activeElement !== titleInp && titleInp.value !== state.project.title) {
-      titleInp.value = state.project.title;
+    if (titleInp) {
+      titleInp.disabled = !!state.ui.folderReadOnly;
+      if (document.activeElement !== titleInp && titleInp.value !== state.project.title) {
+        titleInp.value = state.project.title;
+      }
+    }
+
+    const roBadge = document.getElementById('folder-ro-badge');
+    if (roBadge) {
+      roBadge.classList.toggle('hidden', !state.ui.folderReadOnly);
     }
 
     const saveBadge = document.getElementById('save-status-badge');
@@ -51,12 +59,34 @@
     const folderStatus = document.getElementById('folder-link-status');
     const saveNowBtn = document.getElementById('act-save-folder-now');
     const unlinkBtn = document.getElementById('act-unlink-folder');
-    const linked = StageCraft.Storage.getLinkedFolderName();
+    const linkedLocal = StageCraft.Storage.getLinkedFolderName();
+    const gdriveInfo = StageCraft.GoogleDrive ? StageCraft.GoogleDrive.getLinkedInfo() : null;
+    const isGdrive = state.ui.syncBackend === 'gdrive' && gdriveInfo;
+    const ro = !!state.ui.folderReadOnly;
+
     if (folderStatus) {
-      folderStatus.textContent = linked ? 'Linked folder: ' + linked : 'No local folder linked (using offline browser storage)';
+      if (isGdrive) {
+        folderStatus.textContent = 'Google Drive: ' + gdriveInfo.folderName + (ro ? ' (Read-Only)' : ' (Read/Write)');
+      } else if (linkedLocal) {
+        folderStatus.textContent = 'Local folder: ' + linkedLocal;
+      } else {
+        folderStatus.textContent = 'No folder linked (using offline browser storage)';
+      }
     }
-    if (saveNowBtn) saveNowBtn.classList.toggle('hidden', !linked);
-    if (unlinkBtn) unlinkBtn.classList.toggle('hidden', !linked);
+    if (saveNowBtn) saveNowBtn.classList.toggle('hidden', !linkedLocal || ro);
+    if (unlinkBtn) unlinkBtn.classList.toggle('hidden', !linkedLocal);
+
+    const gdRefreshBtn = document.getElementById('act-refresh-gdrive');
+    const gdSaveBtn = document.getElementById('act-save-gdrive-now');
+    const gdUnlinkBtn = document.getElementById('act-unlink-gdrive');
+    if (gdRefreshBtn) gdRefreshBtn.classList.toggle('hidden', !isGdrive);
+    if (gdSaveBtn) gdSaveBtn.classList.toggle('hidden', !isGdrive || ro);
+    if (gdUnlinkBtn) gdUnlinkBtn.classList.toggle('hidden', !isGdrive);
+
+    ['act-link-folder', 'act-import-folder', 'act-import-zip', 'act-new-project', 'act-load-demo'].forEach(function (id) {
+      const btn = document.getElementById(id);
+      if (btn) btn.classList.toggle('hidden', ro);
+    });
 
     // Tabs & mobile "More" menu
     const secondaryLabels = {
@@ -284,8 +314,97 @@
       const dlg = document.getElementById('dialog-script-highlights');
       renderScriptHighlightsDialog();
       dlg.showModal();
+    },
+
+    openGoogleDriveDialog: function () {
+      const dlg = document.getElementById('dialog-gdrive');
+      document.getElementById('gd-client-id').value = StageCraft.GoogleDrive.getClientId();
+      document.getElementById('gd-origin-hint').textContent = window.location.origin;
+      updateGoogleDriveDialogUI();
+      dlg.showModal();
+      if (StageCraft.GoogleDrive.isSignedIn()) {
+        loadGoogleDriveFolders();
+      }
     }
   };
+
+  let gdMode = 'mydrive';
+  let gdBreadcrumbs = [{ id: 'root', name: 'My Drive' }];
+
+  function updateGoogleDriveDialogUI() {
+    const signedIn = StageCraft.GoogleDrive.isSignedIn();
+    document.getElementById('gd-browser-panel').classList.toggle('hidden', !signedIn);
+    document.getElementById('gd-auth-status').textContent = signedIn
+      ? 'Signed in to Google Drive. Browse a folder or paste a shared folder link below.'
+      : 'Sign in with Google to browse My Drive / Shared with me folders.';
+    document.getElementById('gd-signin-btn').textContent = signedIn ? 'Switch Account' : 'Sign In with Google';
+  }
+
+  async function loadGoogleDriveFolders() {
+    const listEl = document.getElementById('gd-folder-list');
+    const bcEl = document.getElementById('gd-breadcrumbs');
+    const newBtn = document.getElementById('gd-new-folder-btn');
+    if (!listEl || !bcEl) return;
+
+    const curr = gdBreadcrumbs[gdBreadcrumbs.length - 1];
+    bcEl.innerHTML = gdBreadcrumbs.map(function (b, idx) {
+      return '<button type="button" class="btn-tiny" data-gd-crumb="' + idx + '">' + StageCraft.escapeHtml(b.name) + '</button>';
+    }).join(' <span class="muted">/</span> ');
+
+    if (newBtn) {
+      newBtn.classList.toggle('hidden', gdMode === 'shared' && curr.id === 'shared');
+    }
+
+    listEl.innerHTML = '<p class="muted small p-2">Loading folders from Google Drive…</p>';
+    try {
+      const folders = await StageCraft.GoogleDrive.listFolders(curr.id, gdMode);
+      if (!folders.length) {
+        listEl.innerHTML = '<p class="muted small p-2">No subfolders here. You can select the current folder or create a new one.</p>';
+        return;
+      }
+      listEl.innerHTML = folders.map(function (f) {
+        const isRo = !(f.capabilities && f.capabilities.canAddChildren);
+        return [
+          '<div class="gd-folder-row">',
+          '  <button type="button" class="gd-folder-open" data-gd-open="' + StageCraft.escapeHtml(f.id) + '" data-gd-name="' + StageCraft.escapeHtml(f.name) + '">',
+          '    <span>' + StageCraft.UI_ICONS.folder + '</span>',
+          '    <strong>' + StageCraft.escapeHtml(f.name) + '</strong>',
+          isRo ? '<span class="gd-ro-pill">Read-Only</span>' : '',
+          '  </button>',
+          '  <button type="button" class="btn btn-xs btn-primary" data-gd-select="' + StageCraft.escapeHtml(f.id) + '">Select</button>',
+          '</div>'
+        ].join('');
+      }).join('');
+    } catch (err) {
+      listEl.innerHTML = '<p class="text-danger small p-2">' + StageCraft.escapeHtml(err.message || 'Could not list folders.') + '</p>';
+    }
+  }
+
+  async function connectGoogleDriveFolder(folderId) {
+    try {
+      await StageCraft.Storage.unlinkFolder();
+      const res = await StageCraft.GoogleDrive.linkFolder(folderId, StageCraft.Store.getState().project);
+      if (res.action === 'loaded') {
+        StageCraft.Store.initProject(res.project, { save: false });
+      }
+      StageCraft.Store.setSyncConnection({
+        backend: 'gdrive',
+        folderName: res.folderName,
+        readOnly: res.readOnly
+      });
+      document.getElementById('dialog-gdrive').close();
+      if (res.readOnly) {
+        showToast('Connected read-only Google Drive folder "' + res.folderName + '". Editing disabled.', 'info');
+      } else {
+        showToast(
+          (res.action === 'loaded' ? 'Loaded & synced' : 'Initialized & synced') + ' Google Drive folder "' + res.folderName + '".',
+          'success'
+        );
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not connect Google Drive folder.', 'error');
+    }
+  }
 
   function renderScriptHighlightsDialog() {
     const listEl = document.getElementById('shl-char-list');
@@ -525,9 +644,54 @@
       }
     });
 
+    document.getElementById('act-link-gdrive').addEventListener('click', function () {
+      folderMenu.classList.add('hidden');
+      App.openGoogleDriveDialog();
+    });
+
+    document.getElementById('act-refresh-gdrive').addEventListener('click', async function () {
+      folderMenu.classList.add('hidden');
+      try {
+        if (!StageCraft.GoogleDrive.isSignedIn()) {
+          await StageCraft.GoogleDrive.signIn();
+        }
+        const res = await StageCraft.GoogleDrive.refreshLinkedFolder();
+        StageCraft.Store.initProject(res.project, { save: false });
+        StageCraft.Store.setSyncConnection({
+          backend: 'gdrive',
+          folderName: res.folderName,
+          readOnly: res.readOnly
+        });
+        showToast('Refreshed production from Google Drive "' + res.folderName + '".', 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not refresh from Google Drive.', 'error');
+      }
+    });
+
+    document.getElementById('act-save-gdrive-now').addEventListener('click', async function () {
+      folderMenu.classList.add('hidden');
+      try {
+        if (!StageCraft.GoogleDrive.isSignedIn()) {
+          await StageCraft.GoogleDrive.signIn();
+        }
+        const ok = await StageCraft.Store.saveNow();
+        showToast(ok ? 'Saved production files to Google Drive.' : 'Read-only folder cannot be saved.', ok ? 'success' : 'info');
+      } catch (err) {
+        showToast(err.message || 'Could not save to Google Drive.', 'error');
+      }
+    });
+
+    document.getElementById('act-unlink-gdrive').addEventListener('click', function () {
+      folderMenu.classList.add('hidden');
+      StageCraft.GoogleDrive.unlink();
+      StageCraft.Store.setSyncConnection({ backend: 'none', folderName: null, readOnly: false });
+      showToast('Disconnected Google Drive. Local editing restored.', 'info');
+    });
+
     document.getElementById('act-link-folder').addEventListener('click', async function () {
       folderMenu.classList.add('hidden');
       try {
+        StageCraft.GoogleDrive.unlink();
         const res = await StageCraft.Storage.linkFolder(StageCraft.Store.getState().project);
         StageCraft.Store.setLinkedFolderName(res.folderName);
         if (res.action === 'loaded') {
@@ -753,6 +917,78 @@
       StageCraft.Store.setDimUnhighlighted(false);
     });
 
+    // Google Drive Picker Dialog events
+    document.getElementById('gd-signin-btn').addEventListener('click', async function () {
+      const cid = document.getElementById('gd-client-id').value;
+      try {
+        await StageCraft.GoogleDrive.signIn(cid);
+        updateGoogleDriveDialogUI();
+        gdMode = 'mydrive';
+        gdBreadcrumbs = [{ id: 'root', name: 'My Drive' }];
+        await loadGoogleDriveFolders();
+      } catch (err) {
+        showToast(err.message || 'Google sign-in failed.', 'error');
+      }
+    });
+
+    document.querySelectorAll('[data-gd-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        gdMode = btn.getAttribute('data-gd-mode');
+        document.querySelectorAll('[data-gd-mode]').forEach(function (b) {
+          b.classList.toggle('active', b === btn);
+        });
+        gdBreadcrumbs = gdMode === 'shared'
+          ? [{ id: 'shared', name: 'Shared with me' }]
+          : [{ id: 'root', name: 'My Drive' }];
+        loadGoogleDriveFolders();
+      });
+    });
+
+    document.getElementById('gd-breadcrumbs').addEventListener('click', function (e) {
+      const crumb = e.target.closest('[data-gd-crumb]');
+      if (!crumb) return;
+      const idx = Number(crumb.getAttribute('data-gd-crumb'));
+      gdBreadcrumbs = gdBreadcrumbs.slice(0, idx + 1);
+      loadGoogleDriveFolders();
+    });
+
+    document.getElementById('gd-folder-list').addEventListener('click', function (e) {
+      const selBtn = e.target.closest('[data-gd-select]');
+      if (selBtn) {
+        connectGoogleDriveFolder(selBtn.getAttribute('data-gd-select'));
+        return;
+      }
+      const openBtn = e.target.closest('[data-gd-open]');
+      if (openBtn) {
+        gdBreadcrumbs.push({
+          id: openBtn.getAttribute('data-gd-open'),
+          name: openBtn.getAttribute('data-gd-name')
+        });
+        loadGoogleDriveFolders();
+      }
+    });
+
+    document.getElementById('gd-new-folder-btn').addEventListener('click', async function () {
+      const curr = gdBreadcrumbs[gdBreadcrumbs.length - 1];
+      const title = (StageCraft.Store.getState().project.title || 'StageCraft Production').trim();
+      try {
+        const created = await StageCraft.GoogleDrive.createFolder(title, curr.id);
+        await connectGoogleDriveFolder(created.id);
+      } catch (err) {
+        showToast(err.message || 'Could not create Google Drive folder.', 'error');
+      }
+    });
+
+    document.getElementById('gd-direct-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const id = StageCraft.GoogleDrive.extractFolderId(document.getElementById('gd-direct-input').value);
+      if (!id) {
+        showToast('Please paste a valid Google Drive folder URL or folder ID.', 'error');
+        return;
+      }
+      connectGoogleDriveFolder(id);
+    });
+
     // Keyboard shortcuts
     document.addEventListener('keydown', function (e) {
       const tag = (e.target && e.target.tagName) || '';
@@ -861,7 +1097,14 @@
     });
 
     const folderName = await StageCraft.Storage.restoreLinkedHandleInfo();
-    if (folderName) {
+    const gdInfo = StageCraft.GoogleDrive ? StageCraft.GoogleDrive.getLinkedInfo() : null;
+    if (gdInfo) {
+      StageCraft.Store.setSyncConnection({
+        backend: 'gdrive',
+        folderName: gdInfo.folderName,
+        readOnly: gdInfo.readOnly
+      });
+    } else if (folderName) {
       StageCraft.Store.setLinkedFolderName(folderName);
     }
 

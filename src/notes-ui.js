@@ -30,6 +30,7 @@
     if (!mainContainer || !state.project) return;
     const notes = state.project.notes || [];
     const list = filteredNotes(notes);
+    const ro = !!(state.ui && state.ui.folderReadOnly);
 
     if (!activeNoteId || !notes.some(function (n) { return n.id === activeNoteId; })) {
       activeNoteId = list[0] ? list[0].id : (notes[0] ? notes[0].id : null);
@@ -52,6 +53,9 @@
         '</div>'
       ].join('');
     }
+
+    const newBtn = mainContainer.querySelector('#np-new-btn');
+    if (newBtn) newBtn.classList.toggle('hidden', ro);
 
     const pillsEl = mainContainer.querySelector('#np-cat-pills');
     pillsEl.innerHTML = ['All'].concat(CATEGORIES).map(function (cat) {
@@ -78,8 +82,9 @@
       return;
     }
 
-    if (lastEditorNoteId !== activeNote.id) {
-      lastEditorNoteId = activeNote.id;
+    const editorKey = activeNote.id + '|' + (ro ? 'ro' : 'rw');
+    if (lastEditorNoteId !== editorKey) {
+      lastEditorNoteId = editorKey;
       const sceneOpts = ['<option value="">General (All Scenes)</option>']
         .concat(state.project.scenes.map(function (s) {
           return '<option value="' + s.id + '"' + (activeNote.sceneId === s.id ? ' selected' : '') + '>' + StageCraft.escapeHtml(s.title) + '</option>';
@@ -92,15 +97,15 @@
 
       editorEl.innerHTML = [
         '<div class="note-editor-header">',
-        '  <input type="text" id="np-edit-title" class="note-title-input" value="' + StageCraft.escapeHtml(activeNote.title) + '" placeholder="Note title…">',
+        '  <input type="text" id="np-edit-title" class="note-title-input" value="' + StageCraft.escapeHtml(activeNote.title) + '" placeholder="Note title…"' + (ro ? ' readonly' : '') + '>',
         '  <div class="note-editor-meta-row">',
-        '    <select id="np-edit-cat" class="select-sm">' + catOpts + '</select>',
-        '    <select id="np-edit-scene" class="select-sm">' + sceneOpts + '</select>',
-        '    <button type="button" class="btn btn-xs btn-secondary" id="np-insert-todo">+ Checklist Item</button>',
-        '    <button type="button" class="btn btn-xs btn-danger ml-auto" id="np-delete-btn">Delete Note</button>',
+        '    <select id="np-edit-cat" class="select-sm"' + (ro ? ' disabled' : '') + '>' + catOpts + '</select>',
+        '    <select id="np-edit-scene" class="select-sm"' + (ro ? ' disabled' : '') + '>' + sceneOpts + '</select>',
+        !ro ? '    <button type="button" class="btn btn-xs btn-secondary" id="np-insert-todo">+ Checklist Item</button>' : '',
+        !ro ? '    <button type="button" class="btn btn-xs btn-danger ml-auto" id="np-delete-btn">Delete Note</button>' : '',
         '  </div>',
         '</div>',
-        '<textarea id="np-edit-body" class="note-body-textarea" placeholder="Write rehearsal notes, actor reminders, cue adjustments, or checklists (- [ ] task)…">' + StageCraft.escapeHtml(activeNote.content) + '</textarea>'
+        '<textarea id="np-edit-body" class="note-body-textarea" placeholder="Write rehearsal notes, actor reminders, cue adjustments, or checklists (- [ ] task)…"' + (ro ? ' readonly' : '') + '>' + StageCraft.escapeHtml(activeNote.content) + '</textarea>'
       ].join('');
     }
   }
@@ -112,22 +117,24 @@
     const scene = StageCraft.Store.getActiveScene();
     const notes = state.project.notes || [];
     const recent = notes.slice(0, 6);
+    const ro = !!(state.ui && state.ui.folderReadOnly);
 
     drawerContainer.innerHTML = [
-      '<form id="qn-add-form" class="qn-form">',
-      '  <input type="text" id="qn-title" placeholder="Quick note title…" required>',
-      '  <div class="form-row-2">',
-      '    <select id="qn-cat">' + CATEGORIES.map(function (c) { return '<option value="' + c + '">' + c + '</option>'; }).join('') + '</select>',
-      '    <select id="qn-scene"><option value="">General</option>' +
-      state.project.scenes.map(function (s) {
-        return '<option value="' + s.id + '"' + (scene && scene.id === s.id ? ' selected' : '') + '>' + StageCraft.escapeHtml(s.title) + '</option>';
-      }).join('') +
-      '</select>',
-      '  </div>',
-      '  <textarea id="qn-body" rows="3" placeholder="Jot down blocking, line, or lighting note…"></textarea>',
-      '  <button type="submit" class="btn btn-sm btn-primary full-w">Save Quick Note</button>',
-      '</form>',
-      '<hr class="sep">',
+      !ro
+        ? '<form id="qn-add-form" class="qn-form">' +
+          '  <input type="text" id="qn-title" placeholder="Quick note title…" required>' +
+          '  <div class="form-row-2">' +
+          '    <select id="qn-cat">' + CATEGORIES.map(function (c) { return '<option value="' + c + '">' + c + '</option>'; }).join('') + '</select>' +
+          '    <select id="qn-scene"><option value="">General</option>' +
+          state.project.scenes.map(function (s) {
+            return '<option value="' + s.id + '"' + (scene && scene.id === s.id ? ' selected' : '') + '>' + StageCraft.escapeHtml(s.title) + '</option>';
+          }).join('') +
+          '    </select>' +
+          '  </div>' +
+          '  <textarea id="qn-body" rows="3" placeholder="Jot down blocking, line, or lighting note…"></textarea>' +
+          '  <button type="submit" class="btn btn-sm btn-primary full-w">Save Quick Note</button>' +
+          '</form><hr class="sep">'
+        : '<p class="muted small">Read-only mode: editing notes is disabled.</p><hr class="sep">',
       '<div class="panel-title">Recent Notes</div>',
       '<div class="qn-list">',
       recent.length

@@ -19,6 +19,7 @@
   function render(state) {
     if (!container || !state.project) return;
     const project = state.project;
+    const ro = !!(state.ui && state.ui.folderReadOnly);
 
     // 1. Cast & Characters Section
     const charCards = project.characters.map(function (ch) {
@@ -30,10 +31,12 @@
         '    <strong>' + StageCraft.escapeHtml(ch.name) + '</strong>',
         '    <span class="muted small">' + (actor ? StageCraft.escapeHtml(actor.name) : 'Unassigned Actor') + '</span>',
         '  </div>',
-        '  <div class="cast-card-actions">',
-        '    <button type="button" class="btn-tiny" data-edit-char="' + ch.id + '">Edit</button>',
-        '    <button type="button" class="btn-tiny text-danger" data-del-char="' + ch.id + '">&times;</button>',
-        '  </div>',
+        !ro
+          ? '  <div class="cast-card-actions">' +
+            '    <button type="button" class="btn-tiny" data-edit-char="' + ch.id + '">Edit</button>' +
+            '    <button type="button" class="btn-tiny text-danger" data-del-char="' + ch.id + '">&times;</button>' +
+            '  </div>'
+          : '',
         '</div>'
       ].join('');
     }).join('') || '<p class="muted small">No characters defined yet.</p>';
@@ -48,7 +51,7 @@
         '  <div class="date-col-head">',
         '    <span>' + StageCraft.escapeHtml(StageCraft.formatDateLabel(dt.date)) + '</span>',
         '    <small class="muted">' + StageCraft.escapeHtml(dt.time || '') + (dt.label ? ' • ' + StageCraft.escapeHtml(dt.label) : '') + '</small>',
-        '    <button type="button" class="btn-tiny text-danger" data-del-date="' + dt.id + '" title="Remove date">&times;</button>',
+        !ro ? '    <button type="button" class="btn-tiny text-danger" data-del-date="' + dt.id + '" title="Remove date">&times;</button>' : '',
         '  </div>',
         '</th>'
       ].join('');
@@ -57,13 +60,13 @@
     const matrixRows = actors.map(function (actor) {
       const cells = dates.map(function (dt) {
         const st = (project.availability[actor.id] && project.availability[actor.id][dt.id]) || 'available';
-        return '<td><button type="button" class="avail-cell ' + availBadgeClass(st) + '" data-cycle-avail="' + actor.id + '|' + dt.id + '">' + availLabel(st) + '</button></td>';
+        return '<td><button type="button" class="avail-cell ' + availBadgeClass(st) + '" data-cycle-avail="' + actor.id + '|' + dt.id + '"' + (ro ? ' disabled' : '') + '>' + availLabel(st) + '</button></td>';
       }).join('');
       return [
         '<tr>',
         '  <td class="actor-name-cell">',
         '    <span>' + StageCraft.escapeHtml(actor.name) + '</span>',
-        '    <button type="button" class="btn-tiny text-danger" data-del-actor="' + actor.id + '" title="Remove actor">&times;</button>',
+        !ro ? '    <button type="button" class="btn-tiny text-danger" data-del-actor="' + actor.id + '" title="Remove actor">&times;</button>' : '',
         '  </td>',
         cells,
         '</tr>'
@@ -124,7 +127,7 @@
         return [
           '<div class="session-scene-item">',
           '  <div><strong>' + StageCraft.escapeHtml(sc.title) + '</strong> (' + (sc.durationMin || 20) + 'm) ' + warn + '</div>',
-          '  <button type="button" class="btn-tiny text-danger" data-rem-ses-scene="' + ses.id + '|' + sid + '" title="Remove scene">&times;</button>',
+          !ro ? '  <button type="button" class="btn-tiny text-danger" data-rem-ses-scene="' + ses.id + '|' + sid + '" title="Remove scene">&times;</button>' : '',
           '</div>'
         ].join('');
       }).join('') || '<p class="muted small">No scenes assigned yet.</p>';
@@ -140,10 +143,10 @@
         '      <h4>' + StageCraft.escapeHtml(ses.title) + '</h4>',
         '      <span class="muted small">' + (dt ? StageCraft.escapeHtml(StageCraft.formatDateLabel(dt.date) + ' at ' + dt.time) : 'Date removed') + ' • Total: ' + totalMin + ' min</span>',
         '    </div>',
-        '    <button type="button" class="btn-tiny text-danger" data-del-session="' + ses.id + '" title="Delete session">&times;</button>',
+        !ro ? '    <button type="button" class="btn-tiny text-danger" data-del-session="' + ses.id + '" title="Delete session">&times;</button>' : '',
         '  </div>',
         '  <div class="session-scenes-list">' + sceneBadges + '</div>',
-        addableScenes.length
+        !ro && addableScenes.length
           ? '<div class="session-add-row"><select class="select-sm" data-add-ses-scene="' + ses.id + '"><option value="">+ Add Scene to Reading…</option>' +
             addableScenes.map(function (s) {
               const r = dt ? StageCraft.Store.getSceneReadiness(s.id, dt.id) : { pct: 100 };
@@ -153,7 +156,7 @@
           : '',
         '</div>'
       ].join('');
-    }).join('') || '<p class="muted">No reading sessions scheduled yet. Click "Auto-Suggest Schedule" or add one manually.</p>';
+    }).join('') || '<p class="muted">No reading sessions scheduled yet.</p>';
 
     container.innerHTML = [
       '<div class="reading-layout">',
@@ -161,7 +164,7 @@
       '    <div><h2>Script Reading Rehearsal Planner</h2><p class="muted">Match scenes to rehearsal dates using real-time cast availability.</p></div>',
       '    <div class="reading-header-actions">',
       '      <button type="button" class="btn btn-secondary" data-read-act="print">Print Schedule</button>',
-      '      <button type="button" class="btn btn-primary" data-read-act="auto-suggest">Auto-Suggest Schedule</button>',
+      !ro ? '      <button type="button" class="btn btn-primary" data-read-act="auto-suggest">Auto-Suggest Schedule</button>' : '',
       '    </div>',
       '  </div>',
 
@@ -169,43 +172,49 @@
       '    <section class="card">',
       '      <div class="card-head">',
       '        <h3>Cast &amp; Characters</h3>',
-      '        <button type="button" class="btn btn-sm btn-secondary" data-read-act="add-char">+ Character</button>',
+      !ro ? '        <button type="button" class="btn btn-sm btn-secondary" data-read-act="add-char">+ Character</button>' : '',
       '      </div>',
       '      <div class="cast-grid">' + charCards + '</div>',
-      '      <form id="form-quick-actor" class="inline-add-form mt-2">',
-      '        <input type="text" id="new-actor-input" placeholder="Add new actor name…" required>',
-      '        <button type="submit" class="btn btn-sm btn-ghost">+ Actor</button>',
-      '      </form>',
+      !ro
+        ? '      <form id="form-quick-actor" class="inline-add-form mt-2">' +
+          '        <input type="text" id="new-actor-input" placeholder="Add new actor name…" required>' +
+          '        <button type="submit" class="btn btn-sm btn-ghost">+ Actor</button>' +
+          '      </form>'
+        : '',
       '    </section>',
 
       '    <section class="card">',
       '      <div class="card-head">',
       '        <h3>Planned Reading Sessions</h3>',
       '      </div>',
-      '      <form id="form-new-session" class="inline-add-form mb-2">',
-      '        <select id="ses-date-select" required>' +
-      (dates.length
-        ? dates.map(function (d) {
-            return '<option value="' + d.id + '">' + StageCraft.escapeHtml(StageCraft.formatDateLabel(d.date) + ' ' + d.time) + '</option>';
-          }).join('')
-        : '<option value="">Add a rehearsal date below first</option>') +
-      '        </select>',
-      '        <input type="text" id="ses-title-input" placeholder="Session title (e.g. Act I Table Read)">',
-      '        <button type="submit" class="btn btn-sm btn-primary"' + (dates.length ? '' : ' disabled') + '>+ Session</button>',
-      '      </form>',
+      !ro
+        ? '      <form id="form-new-session" class="inline-add-form mb-2">' +
+          '        <select id="ses-date-select" required>' +
+          (dates.length
+            ? dates.map(function (d) {
+                return '<option value="' + d.id + '">' + StageCraft.escapeHtml(StageCraft.formatDateLabel(d.date) + ' ' + d.time) + '</option>';
+              }).join('')
+            : '<option value="">Add a rehearsal date below first</option>') +
+          '        </select>' +
+          '        <input type="text" id="ses-title-input" placeholder="Session title (e.g. Act I Table Read)">' +
+          '        <button type="submit" class="btn btn-sm btn-primary"' + (dates.length ? '' : ' disabled') + '>+ Session</button>' +
+          '      </form>'
+        : '',
       '      <div class="sessions-list">' + sessionCards + '</div>',
       '    </section>',
       '  </div>',
 
       '  <section class="card mt-2">',
       '    <div class="card-head">',
-      '      <div><h3>Cast Availability Matrix</h3><span class="muted small">Click any cell to cycle Available &rarr; Maybe &rarr; Unavailable</span></div>',
-      '      <form id="form-add-date" class="inline-add-form">',
-      '        <input type="date" id="new-date-val" required>',
-      '        <input type="time" id="new-date-time" value="18:30">',
-      '        <input type="text" id="new-date-label" placeholder="Label (optional)">',
-      '        <button type="submit" class="btn btn-sm btn-secondary">+ Add Date</button>',
-      '      </form>',
+      '      <div><h3>Cast Availability Matrix</h3>' + (!ro ? '<span class="muted small">Click any cell to cycle Available &rarr; Maybe &rarr; Unavailable</span>' : '<span class="muted small">Read-only view</span>') + '</div>',
+      !ro
+        ? '      <form id="form-add-date" class="inline-add-form">' +
+          '        <input type="date" id="new-date-val" required>' +
+          '        <input type="time" id="new-date-time" value="18:30">' +
+          '        <input type="text" id="new-date-label" placeholder="Label (optional)">' +
+          '        <button type="submit" class="btn btn-sm btn-secondary">+ Add Date</button>' +
+          '      </form>'
+        : '',
       '    </div>',
       dates.length && actors.length
         ? '<div class="table-scroll"><table class="matrix-table"><thead><tr><th>Actor</th>' + matrixHead + '</tr></thead><tbody>' + matrixRows + '</tbody></table></div>'

@@ -16,6 +16,8 @@
     selected: null, // { type: 'character'|'fixedProp'|'mobileProp', id: string }
     readOnly: false,
     readOnlySceneId: null,
+    folderReadOnly: false,
+    syncBackend: 'none', // 'none' | 'local' | 'gdrive'
     quickNotesOpen: false,
     playback: {
       isPlaying: false,
@@ -41,11 +43,39 @@
     }
   }
 
+  function isWriteBlocked() {
+    return !!(ui.readOnly || ui.folderReadOnly);
+  }
+
+  function computeStatusLabel() {
+    if (ui.syncBackend === 'gdrive' && ui.linkedFolderName) {
+      return ui.folderReadOnly
+        ? 'Google Drive (Read-Only): ' + ui.linkedFolderName
+        : 'Synced to Google Drive: ' + ui.linkedFolderName;
+    }
+    if (ui.syncBackend === 'local' && ui.linkedFolderName) {
+      return 'Synced to folder: ' + ui.linkedFolderName;
+    }
+    return 'Saved locally';
+  }
+
   const persistDebounced = StageCraft.debounce(async function () {
-    if (!project) return;
+    if (!project || ui.folderReadOnly) return;
     project.updatedAt = new Date().toISOString();
     await StageCraft.Storage.saveCachedProject(project);
-    if (StageCraft.Storage.getLinkedFolderName()) {
+    if (ui.syncBackend === 'gdrive' && StageCraft.GoogleDrive && StageCraft.GoogleDrive.isLinked()) {
+      try {
+        if (!StageCraft.GoogleDrive.isSignedIn()) {
+          ui.saveStatus = 'Saved locally (Google Drive sign-in expired)';
+        } else {
+          const filesMap = StageCraft.Storage.serializeToFolderFiles(project);
+          await StageCraft.GoogleDrive.writeProjectToFolder(null, filesMap);
+          ui.saveStatus = computeStatusLabel();
+        }
+      } catch (e) {
+        ui.saveStatus = 'Saved locally (Google Drive sync error)';
+      }
+    } else if (StageCraft.Storage.getLinkedFolderName()) {
       try {
         const ok = await StageCraft.Storage.writeProjectToLinkedFolder(project);
         ui.saveStatus = ok ? 'Synced to folder: ' + StageCraft.Storage.getLinkedFolderName() : 'Saved locally';
@@ -181,15 +211,44 @@
     },
 
     setLinkedFolderName: function (name) {
+      ui.syncBackend = name ? 'local' : 'none';
+      ui.folderReadOnly = false;
       ui.linkedFolderName = name;
-      ui.saveStatus = name ? 'Synced to folder: ' + name : 'Saved locally';
+      ui.saveStatus = computeStatusLabel();
+      emit('folder-status');
+    },
+
+    setSyncConnection: function (opts) {
+      const o = opts || {};
+      ui.syncBackend = o.backend || 'none';
+      ui.linkedFolderName = o.folderName || null;
+      ui.folderReadOnly = !!o.readOnly;
+      if (ui.folderReadOnly) ui.selected = null;
+      ui.saveStatus = computeStatusLabel();
       emit('folder-status');
     },
 
     saveNow: async function () {
       if (!project) return false;
+      if (ui.folderReadOnly) {
+        ui.saveStatus = computeStatusLabel();
+        emit('save-status');
+        return false;
+      }
       project.updatedAt = new Date().toISOString();
       await StageCraft.Storage.saveCachedProject(project);
+      if (ui.syncBackend === 'gdrive' && StageCraft.GoogleDrive && StageCraft.GoogleDrive.isLinked()) {
+        if (!StageCraft.GoogleDrive.isSignedIn()) {
+          ui.saveStatus = 'Saved locally (Google Drive sign-in needed)';
+          emit('save-status');
+          return false;
+        }
+        const filesMap = StageCraft.Storage.serializeToFolderFiles(project);
+        await StageCraft.GoogleDrive.writeProjectToFolder(null, filesMap);
+        ui.saveStatus = computeStatusLabel();
+        emit('save-status');
+        return true;
+      }
       if (StageCraft.Storage.getLinkedFolderName()) {
         const ok = await StageCraft.Storage.writeProjectToLinkedFolder(project);
         ui.saveStatus = ok ? 'Synced to folder: ' + StageCraft.Storage.getLinkedFolderName() : 'Saved locally';
@@ -202,7 +261,7 @@
     },
 
     undo: function () {
-      if (ui.readOnly || undoStack.length === 0) return;
+      if (isWriteBlocked() || undoStack.length === 0) return;
       redoStack.push(StageCraft.deepClone({
         scenes: project.scenes,
         stage: project.stage,
@@ -220,7 +279,7 @@
     },
 
     redo: function () {
-      if (ui.readOnly || redoStack.length === 0) return;
+      if (isWriteBlocked() || redoStack.length === 0) return;
       undoStack.push(StageCraft.deepClone({
         scenes: project.scenes,
         stage: project.stage,
@@ -250,6 +309,7 @@
     },
 
     setProjectTitle: function (title) {
+      if (isWriteBlocked()) return;
       project.title = title.trim() || 'Untitled Production';
       markDirty('project-title');
     },
@@ -278,7 +338,7 @@
 
     // --- Stage Settings ---
     updateStageSettings: function (patch) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       pushUndo();
       project.stage = Object.assign({}, project.stage, patch);
       project.stage.width = StageCraft.clamp(Number(project.stage.width) || 12, 3, 40);
@@ -338,13 +398,13 @@
     },
 
     setSelected: function (sel) {
-      if (ui.readOnly && sel) return;
+      if (isWriteBlocked() && sel) return;
       ui.selected = sel;
       emit('selection');
     },
 
     saveSceneDetails: function (data) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       pushUndo();
       if (data.id) {
         const existing = project.scenes.find(function (s) {
@@ -386,7 +446,7 @@
     },
 
     deleteScene: function (sceneId) {
-      if (ui.readOnly || project.scenes.length <= 1) return;
+      if (isWriteBlocked() || project.scenes.length <= 1) return;
       pushUndo();
       project.scenes = project.scenes.filter(function (s) {
         return s.id !== sceneId;
@@ -401,7 +461,7 @@
     },
 
     copyFixedPropsFromScene: function (sourceSceneId) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const target = this.getActiveScene();
       const source = project.scenes.find(function (s) {
         return s.id === sourceSceneId;
@@ -418,7 +478,7 @@
 
     // --- Beats ---
     addBeat: function () {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene) return;
       pushUndo();
@@ -445,7 +505,7 @@
     },
 
     duplicateBeat: function (idx) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene || !scene.beats[idx]) return;
       pushUndo();
@@ -459,7 +519,7 @@
     },
 
     moveBeat: function (idx, delta) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene) return;
       const target = idx + delta;
@@ -472,7 +532,7 @@
     },
 
     deleteBeat: function (idx) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene || scene.beats.length <= 1) return;
       pushUndo();
@@ -483,7 +543,7 @@
     },
 
     updateBeat: function (patch) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       if (!beat) return;
       Object.assign(beat, patch);
@@ -495,7 +555,7 @@
 
     // --- Characters on Stage ---
     placeCharacterInBeat: function (charId) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       const beat = this.getActiveBeat();
       if (!scene || !beat) return;
@@ -519,7 +579,7 @@
     },
 
     removeCharacterFromBeat: function (charId) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       if (!beat || !beat.characters[charId]) return;
       pushUndo();
@@ -531,12 +591,12 @@
     },
 
     beginStageDrag: function () {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       pushUndo();
     },
 
     updateCharacterInBeat: function (charId, patch, skipUndo, silent) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       if (!beat || !beat.characters[charId]) return;
       if (!skipUndo) pushUndo();
@@ -550,7 +610,7 @@
     },
 
     addCharacterWaypoint: function (charId) {
-      if (ui.readOnly) return 0;
+      if (isWriteBlocked()) return 0;
       const scene = this.getActiveScene();
       const beat = this.getActiveBeat();
       if (!scene || !beat || ui.activeBeatIndex <= 0) return 0;
@@ -568,7 +628,7 @@
     },
 
     updateCharacterWaypoint: function (charId, wpIndex, patch, skipUndo, silent) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       const curr = beat && beat.characters ? beat.characters[charId] : null;
       if (!curr || !curr.waypoints || !curr.waypoints[wpIndex]) return;
@@ -580,7 +640,7 @@
     },
 
     removeCharacterWaypoint: function (charId, wpIndex) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       const curr = beat && beat.characters ? beat.characters[charId] : null;
       if (!curr || !curr.waypoints || !curr.waypoints[wpIndex]) return;
@@ -590,7 +650,7 @@
     },
 
     clearCharacterWaypoints: function (charId) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       const curr = beat && beat.characters ? beat.characters[charId] : null;
       if (!curr || !curr.waypoints || !curr.waypoints.length) return;
@@ -600,7 +660,7 @@
     },
 
     alignCharacterWalkToNextBeat: function (charId) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene) return;
       const curr = scene.beats[ui.activeBeatIndex];
@@ -615,7 +675,7 @@
     },
 
     lookCharacterAtTarget: function (charId, targetCharId) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       if (!beat || !beat.characters[charId] || !beat.characters[targetCharId]) return;
       const a = beat.characters[charId];
@@ -630,7 +690,7 @@
 
     // --- Fixed Props ---
     addFixedProp: function (shape) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene) return;
       pushUndo();
@@ -662,7 +722,7 @@
     },
 
     updateFixedProp: function (propId, patch, skipUndo, silent) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene) return;
       const fp = scene.fixedProps.find(function (p) {
@@ -680,7 +740,7 @@
     },
 
     deleteFixedProp: function (propId) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       if (!scene) return;
       pushUndo();
@@ -695,7 +755,7 @@
 
     // --- Mobile Props ---
     addMobileProp: function (iconKey, label) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       if (!beat) return;
       pushUndo();
@@ -716,7 +776,7 @@
     },
 
     updateMobileProp: function (propId, patch, skipUndo, silent, propagateMeta) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       const beat = this.getActiveBeat();
       if (!beat || !beat.mobileProps || !beat.mobileProps[propId]) return;
@@ -742,7 +802,7 @@
     },
 
     deleteMobileProp: function (propId, allBeats) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const scene = this.getActiveScene();
       const beat = this.getActiveBeat();
       if (!beat) return;
@@ -762,6 +822,7 @@
 
     // --- Cast, Actors, Availability ---
     saveCharacter: function (data) {
+      if (isWriteBlocked()) return;
       let actorId = data.actorId;
       if (actorId === '__new__' && data.newActorName && data.newActorName.trim()) {
         const newActor = { id: StageCraft.uid('act'), name: data.newActorName.trim() };
@@ -793,6 +854,7 @@
     },
 
     deleteCharacter: function (charId) {
+      if (isWriteBlocked()) return;
       project.characters = project.characters.filter(function (c) {
         return c.id !== charId;
       });
@@ -811,6 +873,7 @@
     },
 
     addActor: function (name) {
+      if (isWriteBlocked()) return;
       const trimmed = (name || '').trim();
       if (!trimmed) return;
       project.actors.push({ id: StageCraft.uid('act'), name: trimmed });
@@ -818,6 +881,7 @@
     },
 
     renameActor: function (actorId, name) {
+      if (isWriteBlocked()) return;
       const a = project.actors.find(function (x) {
         return x.id === actorId;
       });
@@ -827,6 +891,7 @@
     },
 
     deleteActor: function (actorId) {
+      if (isWriteBlocked()) return;
       project.actors = project.actors.filter(function (a) {
         return a.id !== actorId;
       });
@@ -838,6 +903,7 @@
     },
 
     addAvailabilityDate: function (date, time, label) {
+      if (isWriteBlocked()) return;
       if (!date) return;
       project.availabilityDates.push({
         id: StageCraft.uid('dt'),
@@ -852,6 +918,7 @@
     },
 
     removeAvailabilityDate: function (dateId) {
+      if (isWriteBlocked()) return;
       project.availabilityDates = project.availabilityDates.filter(function (d) {
         return d.id !== dateId;
       });
@@ -865,6 +932,7 @@
     },
 
     cycleAvailability: function (actorId, dateId) {
+      if (isWriteBlocked()) return;
       const order = ['available', 'maybe', 'unavailable'];
       project.availability[actorId] = project.availability[actorId] || {};
       const curr = project.availability[actorId][dateId] || 'available';
@@ -874,6 +942,7 @@
     },
 
     toggleSceneCharacter: function (sceneId, charId) {
+      if (isWriteBlocked()) return;
       const scene = project.scenes.find(function (s) {
         return s.id === sceneId;
       });
@@ -887,6 +956,7 @@
 
     // --- Reading Sessions ---
     addReadingSession: function (dateId, title, sceneIds) {
+      if (isWriteBlocked()) return;
       project.readingSessions.push({
         id: StageCraft.uid('ses'),
         dateId: dateId,
@@ -897,6 +967,7 @@
     },
 
     updateReadingSession: function (sessionId, patch) {
+      if (isWriteBlocked()) return;
       const ses = project.readingSessions.find(function (s) {
         return s.id === sessionId;
       });
@@ -906,6 +977,7 @@
     },
 
     deleteReadingSession: function (sessionId) {
+      if (isWriteBlocked()) return;
       project.readingSessions = project.readingSessions.filter(function (s) {
         return s.id !== sessionId;
       });
@@ -954,6 +1026,7 @@
     },
 
     autoSuggestReadingSchedule: function () {
+      if (isWriteBlocked()) return 0;
       if (!project.availabilityDates.length || !project.scenes.length) return 0;
 
       const scheduledScenes = {};
@@ -1038,6 +1111,7 @@
 
     // --- Notes ---
     addNote: function (data) {
+      if (isWriteBlocked()) return null;
       const note = {
         id: StageCraft.uid('note'),
         title: (data && data.title ? data.title : 'New Rehearsal Note').trim(),
@@ -1052,6 +1126,7 @@
     },
 
     updateNote: function (noteId, patch) {
+      if (isWriteBlocked()) return;
       const note = project.notes.find(function (n) {
         return n.id === noteId;
       });
@@ -1062,6 +1137,7 @@
     },
 
     deleteNote: function (noteId) {
+      if (isWriteBlocked()) return;
       project.notes = project.notes.filter(function (n) {
         return n.id !== noteId;
       });
@@ -1070,7 +1146,7 @@
 
     // --- Script & Cue Linking ---
     setScript: function (text, filename) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       project.script = {
         filename: filename != null ? filename : ((project.script && project.script.filename) || 'script.fountain'),
         text: String(text || '')
@@ -1110,7 +1186,7 @@
     },
 
     linkBeatToScriptCue: function (scriptCueId, voiceCueText) {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       if (!beat) return;
       pushUndo();
@@ -1122,7 +1198,7 @@
     },
 
     unlinkBeatScriptCue: function () {
-      if (ui.readOnly) return;
+      if (isWriteBlocked()) return;
       const beat = this.getActiveBeat();
       if (!beat) return;
       pushUndo();
@@ -1186,7 +1262,7 @@
     },
 
     importScriptEntities: function (opts) {
-      if (ui.readOnly) return { createdCharacters: 0, createdScenes: 0 };
+      if (isWriteBlocked()) return { createdCharacters: 0, createdScenes: 0 };
       const characterKeys = (opts && opts.characterKeys) || [];
       const scenesToCreate = (opts && opts.scenes) || [];
       if (!characterKeys.length && !scenesToCreate.length) {

@@ -14,6 +14,7 @@
   <script defer src="src/demo-data.js"></script>
   <script defer src="src/zip.js"></script>
   <script defer src="src/storage.js"></script>
+  <script defer src="src/gdrive.js"></script>
   <script defer src="src/state.js"></script>
   <script defer src="src/stage.js"></script>
   <script defer src="src/animator.js"></script>
@@ -57,6 +58,7 @@
       </div>
 
       <div class="top-bar-right">
+        <span id="folder-ro-badge" class="readonly-badge hidden" title="Connected Google Drive folder is read-only">Read-Only (Google Drive)</span>
         <button type="button" id="btn-quick-notes" class="btn btn-ghost btn-sm" title="Toggle Quick Notes Drawer">
           <span class="btn-icon" data-ui-icon="notes"></span>
           <span class="hide-on-mobile">Notes</span>
@@ -69,10 +71,15 @@
             <span id="folder-sync-label" class="hide-on-mobile">Folder &amp; Files</span>
           </button>
           <div id="folder-menu" class="dropdown-menu hidden" role="menu">
-            <div class="dropdown-section-label" id="folder-link-status">No local folder linked</div>
+            <div class="dropdown-section-label" id="folder-link-status">No folder linked</div>
+            <button type="button" class="dropdown-item" id="act-link-gdrive" role="menuitem">Connect Google Drive Folder…</button>
+            <button type="button" class="dropdown-item hidden" id="act-refresh-gdrive" role="menuitem">Refresh from Google Drive</button>
+            <button type="button" class="dropdown-item hidden" id="act-save-gdrive-now" role="menuitem">Save to Google Drive Now</button>
+            <button type="button" class="dropdown-item hidden" id="act-unlink-gdrive" role="menuitem">Disconnect Google Drive</button>
+            <hr class="dropdown-sep">
             <button type="button" class="dropdown-item" id="act-link-folder" role="menuitem">Link Local Folder (Auto-Sync)…</button>
-            <button type="button" class="dropdown-item hidden" id="act-save-folder-now" role="menuitem">Save Folder Now</button>
-            <button type="button" class="dropdown-item hidden" id="act-unlink-folder" role="menuitem">Unlink Folder</button>
+            <button type="button" class="dropdown-item hidden" id="act-save-folder-now" role="menuitem">Save Local Folder Now</button>
+            <button type="button" class="dropdown-item hidden" id="act-unlink-folder" role="menuitem">Unlink Local Folder</button>
             <hr class="dropdown-sep">
             <button type="button" class="dropdown-item" id="act-import-folder" role="menuitem">Import Folder from Disk…</button>
             <button type="button" class="dropdown-item" id="act-export-zip" role="menuitem">Export Project Folder (.zip)</button>
@@ -327,6 +334,57 @@
       <div class="dialog-footer">
         <button type="button" class="btn btn-ghost" id="shl-clear-btn">Clear Highlights</button>
         <button type="button" class="btn btn-primary" data-close-dialog>Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Google Drive Folder Picker Dialog -->
+  <dialog id="dialog-gdrive" class="app-dialog app-dialog-lg">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2>Connect Google Drive Folder</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="dialog-body">
+        <div class="gdrive-auth-box">
+          <label class="field">
+            <span>Google OAuth 2.0 Client ID</span>
+            <div class="inline-add-form">
+              <input type="text" id="gd-client-id" placeholder="1234567890-abc....apps.googleusercontent.com">
+              <button type="button" class="btn btn-sm btn-primary" id="gd-signin-btn">Sign In with Google</button>
+            </div>
+          </label>
+          <details class="gd-help-details">
+            <summary class="muted small">How to get a free OAuth Client ID (one-time setup for your Theater Group)</summary>
+            <ol class="gd-setup-steps small muted">
+              <li>Open Google Cloud Console &rarr; APIs &amp; Services &rarr; Enable <strong>Google Drive API</strong>.</li>
+              <li>Configure OAuth Consent Screen (External, add your theater team as Test Users or publish).</li>
+              <li>Create <strong>OAuth Client ID</strong> (Application type: <strong>Web application</strong>).</li>
+              <li>Add <code id="gd-origin-hint"></code> to <strong>Authorized JavaScript origins</strong> and paste the Client ID above.</li>
+            </ol>
+          </details>
+          <div id="gd-auth-status" class="muted small mt-1"></div>
+        </div>
+
+        <div id="gd-browser-panel" class="hidden mt-2">
+          <div class="gd-tabs-row">
+            <div class="main-nav">
+              <button type="button" class="nav-tab active" data-gd-mode="mydrive">My Drive</button>
+              <button type="button" class="nav-tab" data-gd-mode="shared">Shared with me</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" id="gd-new-folder-btn">+ New Folder</button>
+          </div>
+          <div id="gd-breadcrumbs" class="gd-breadcrumbs"></div>
+          <div id="gd-folder-list" class="gd-folder-list"></div>
+          <hr class="sep">
+          <form id="gd-direct-form" class="inline-add-form">
+            <input type="text" id="gd-direct-input" placeholder="Or paste shared Google Drive folder URL / ID…">
+            <button type="submit" class="btn btn-sm btn-secondary">Connect by Link</button>
+          </form>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Close</button>
       </div>
     </div>
   </dialog>

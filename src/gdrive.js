@@ -1,0 +1,507 @@
+(function (global) {
+  'use strict';
+
+  const StageCraft = (global.StageCraft = global.StageCraft || {});
+
+  const LS_CLIENT_ID = 'stagecraft_gdrive_client_id';
+  const LS_LINKED_META = 'stagecraft_gdrive_linked_meta';
+  const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+  const DRIVE_API = 'https://www.googleapis.com/drive/v3';
+  const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+  const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+  let accessToken = null;
+  let tokenExpiresAt = 0;
+  let tokenClient = null;
+  let gisLoadPromise = null;
+  let customTransport = null;
+
+  let linkedMeta = null;
+  try {
+    const savedMeta = global.localStorage.getItem(LS_LINKED_META);
+    if (savedMeta) linkedMeta = JSON.parse(savedMeta);
+  } catch (e) {
+    linkedMeta = null;
+  }
+
+  function saveLinkedMeta(meta) {
+    linkedMeta = meta;
+    try {
+      if (meta) global.localStorage.setItem(LS_LINKED_META, JSON.stringify(meta));
+      else global.localStorage.removeItem(LS_LINKED_META);
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
+
+  function getClientId() {
+    try {
+      const params = new URLSearchParams(global.location.search);
+      const fromUrl = params.get('gdriveClientId');
+      if (fromUrl) return fromUrl.trim();
+    } catch (e) {
+      // Ignore
+    }
+    if (global.STAGECRAFT_GDRIVE_CLIENT_ID) return String(global.STAGECRAFT_GDRIVE_CLIENT_ID).trim();
+    try {
+      return (global.localStorage.getItem(LS_CLIENT_ID) || '').trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function setClientId(clientId) {
+    try {
+      const val = String(clientId || '').trim();
+      if (val) global.localStorage.setItem(LS_CLIENT_ID, val);
+      else global.localStorage.removeItem(LS_CLIENT_ID);
+    } catch (e) {
+      // Ignore
+    }
+  }
+
+  function loadGisScript() {
+    if (global.google && global.google.accounts && global.google.accounts.oauth2) {
+      return Promise.resolve();
+    }
+    if (gisLoadPromise) return gisLoadPromise;
+    gisLoadPromise = new Promise(function (resolve, reject) {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.defer = true;
+      s.onload = function () {
+        resolve();
+      };
+      s.onerror = function () {
+        gisLoadPromise = null;
+        reject(new Error('Could not load Google Identity Services (check your internet connection).'));
+      };
+      document.head.appendChild(s);
+    });
+    return gisLoadPromise;
+  }
+
+  function isSignedIn() {
+    if (customTransport && accessToken) return true;
+    return !!accessToken && Date.now() < tokenExpiresAt - 15000;
+  }
+
+  async function signIn(clientIdInput) {
+    if (customTransport && accessToken) return accessToken;
+    const clientId = (clientIdInput || getClientId()).trim();
+    if (!clientId) {
+      throw new Error('Please enter a Google OAuth Client ID first.');
+    }
+    setClientId(clientId);
+    await loadGisScript();
+
+    return new Promise(function (resolve, reject) {
+      try {
+        tokenClient = global.google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: DRIVE_SCOPE,
+          callback: function (resp) {
+            if (!resp || resp.error) {
+              reject(new Error((resp && (resp.error_description || resp.error)) || 'Google sign-in failed.'));
+              return;
+            }
+            accessToken = resp.access_token;
+            tokenExpiresAt = Date.now() + ((Number(resp.expires_in) || 3600) * 1000);
+            resolve(accessToken);
+          },
+          error_callback: function (err) {
+            reject(new Error((err && err.message) || 'Google sign-in popup was closed or blocked.'));
+          }
+        });
+        tokenClient.requestAccessToken({ prompt: accessToken ? '' : 'consent' });
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  async function driveFetch(url, opts) {
+    if (!accessToken) {
+      throw new Error('Not signed in to Google Drive.');
+    }
+    const fetchFn = customTransport || global.fetch.bind(global);
+    const reqOpts = Object.assign({}, opts || {});
+    reqOpts.headers = Object.assign(
+      { Authorization: 'Bearer ' + accessToken },
+      reqOpts.headers || {}
+    );
+    const res = await fetchFn(url, reqOpts);
+    if (!res.ok) {
+      let msg = 'Google Drive API error (' + res.status + ')';
+      try {
+        const errJson = await res.json();
+        if (errJson && errJson.error && errJson.error.message) {
+          msg = errJson.error.message;
+        }
+      } catch (e) {
+        // Ignore parse error
+      }
+      if (res.status === 401) {
+        accessToken = null;
+        tokenExpiresAt = 0;
+      }
+      throw new Error(msg);
+    }
+    return res;
+  }
+
+  function extractFolderId(input) {
+    const s = String(input || '').trim();
+    if (!s) return '';
+    const m = s.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+    if (m) return m[1];
+    const qm = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    if (qm) return qm[1];
+    if (/^[a-zA-Z0-9_-]{8,}$/.test(s)) return s;
+    return '';
+  }
+
+  function escQ(val) {
+    return String(val || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  }
+
+  function mimeForPath(relPath) {
+    if (relPath.endsWith('.json')) return 'application/json';
+    if (relPath.endsWith('.md')) return 'text/markdown';
+    return 'text/plain';
+  }
+
+  async function listDriveChildren(q, fields) {
+    const f = fields || 'files(id,name,mimeType,capabilities(canAddChildren,canEdit))';
+    const url =
+      DRIVE_API +
+      '/files?q=' + encodeURIComponent(q) +
+      '&fields=' + encodeURIComponent(f) +
+      '&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=name';
+    const res = await driveFetch(url);
+    const data = await res.json();
+    return Array.isArray(data.files) ? data.files : [];
+  }
+
+  async function listFolders(parentId, mode) {
+    let q;
+    if (mode === 'shared' && (!parentId || parentId === 'shared')) {
+      q = "mimeType = '" + FOLDER_MIME + "' and sharedWithMe = true and trashed = false";
+    } else {
+      const pid = parentId && parentId !== 'root' ? escQ(parentId) : 'root';
+      q = "'" + pid + "' in parents and mimeType = '" + FOLDER_MIME + "' and trashed = false";
+    }
+    return listDriveChildren(q, 'files(id,name,mimeType,capabilities(canAddChildren,canEdit))');
+  }
+
+  async function createFolder(name, parentId) {
+    const meta = {
+      name: String(name || 'StageCraft Production').trim(),
+      mimeType: FOLDER_MIME
+    };
+    if (parentId && parentId !== 'root' && parentId !== 'shared') {
+      meta.parents = [parentId];
+    }
+    const res = await driveFetch(
+      DRIVE_API + '/files?fields=' + encodeURIComponent('id,name,mimeType,capabilities(canAddChildren,canEdit)') + '&supportsAllDrives=true',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(meta)
+      }
+    );
+    return res.json();
+  }
+
+  async function getFolderMetadata(folderId) {
+    const url =
+      DRIVE_API +
+      '/files/' + encodeURIComponent(folderId) +
+      '?fields=' + encodeURIComponent('id,name,mimeType,capabilities(canAddChildren,canEdit)') +
+      '&supportsAllDrives=true';
+    const res = await driveFetch(url);
+    return res.json();
+  }
+
+  async function downloadFileText(fileId) {
+    const url = DRIVE_API + '/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true';
+    const res = await driveFetch(url);
+    return res.text();
+  }
+
+  async function inspectFolderAccess(folderId) {
+    const folder = await getFolderMetadata(folderId);
+    if (folder.mimeType && folder.mimeType !== FOLDER_MIME) {
+      throw new Error('Selected Google Drive item is not a folder.');
+    }
+    const rootChildren = await listDriveChildren("'" + escQ(folderId) + "' in parents and trashed = false");
+    const projectFile = rootChildren.find(function (f) { return f.name === 'project.json'; });
+
+    const canAdd = !!(folder.capabilities && folder.capabilities.canAddChildren);
+    const projectCanEdit = projectFile && projectFile.capabilities ? projectFile.capabilities.canEdit !== false : true;
+    const readOnly = !canAdd || !projectCanEdit;
+
+    return {
+      folder: folder,
+      rootChildren: rootChildren,
+      readOnly: readOnly
+    };
+  }
+
+  async function readProjectFromFolder(folderId) {
+    const info = await inspectFolderAccess(folderId);
+    const filesMap = {};
+
+    const rootEntries = info.rootChildren;
+    for (let i = 0; i < rootEntries.length; i++) {
+      const entry = rootEntries[i];
+      if (entry.mimeType === FOLDER_MIME && (entry.name === 'scenes' || entry.name === 'notes')) {
+        const subFiles = await listDriveChildren("'" + escQ(entry.id) + "' in parents and trashed = false");
+        for (let j = 0; j < subFiles.length; j++) {
+          const sf = subFiles[j];
+          if (sf.mimeType !== FOLDER_MIME && (sf.name.endsWith('.json') || sf.name.endsWith('.md'))) {
+            filesMap[entry.name + '/' + sf.name] = await downloadFileText(sf.id);
+          }
+        }
+      } else if (
+        entry.mimeType !== FOLDER_MIME &&
+        (entry.name.endsWith('.json') || entry.name.endsWith('.md') || entry.name.endsWith('.fountain'))
+      ) {
+        filesMap[entry.name] = await downloadFileText(entry.id);
+      }
+    }
+
+    return {
+      folderId: info.folder.id,
+      folderName: info.folder.name,
+      readOnly: info.readOnly,
+      filesMap: filesMap
+    };
+  }
+
+  async function createMultipartFile(name, parentId, mimeType, content) {
+    const boundary = 'stagecraft_boundary_' + Math.random().toString(36).slice(2);
+    const meta = JSON.stringify({
+      name: name,
+      parents: [parentId],
+      mimeType: mimeType
+    });
+    const body =
+      '--' + boundary + '\r\n' +
+      'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+      meta + '\r\n' +
+      '--' + boundary + '\r\n' +
+      'Content-Type: ' + mimeType + '; charset=UTF-8\r\n\r\n' +
+      content + '\r\n' +
+      '--' + boundary + '--';
+
+    const res = await driveFetch(
+      DRIVE_UPLOAD_API + '/files?uploadType=multipart&fields=id,name&supportsAllDrives=true',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+        body: body
+      }
+    );
+    return res.json();
+  }
+
+  async function updateMediaFile(fileId, mimeType, content) {
+    const res = await driveFetch(
+      DRIVE_UPLOAD_API + '/files/' + encodeURIComponent(fileId) + '?uploadType=media&supportsAllDrives=true',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': mimeType + '; charset=UTF-8' },
+        body: content
+      }
+    );
+    return res.json();
+  }
+
+  async function trashFile(fileId) {
+    await driveFetch(
+      DRIVE_API + '/files/' + encodeURIComponent(fileId) + '?supportsAllDrives=true',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true })
+      }
+    );
+  }
+
+  async function writeProjectToFolder(folderId, filesMap) {
+    const targetId = folderId || (linkedMeta && linkedMeta.folderId);
+    if (!targetId) throw new Error('No Google Drive folder linked.');
+    if (linkedMeta && linkedMeta.folderId === targetId && linkedMeta.readOnly) {
+      throw new Error('Google Drive folder is read-only.');
+    }
+
+    const rootChildren = await listDriveChildren("'" + escQ(targetId) + "' in parents and trashed = false");
+    const rootByName = {};
+    const subFolders = {};
+    rootChildren.forEach(function (f) {
+      if (f.mimeType === FOLDER_MIME) subFolders[f.name] = f;
+      else rootByName[f.name] = f;
+    });
+
+    async function ensureSubfolder(name) {
+      if (subFolders[name]) return subFolders[name].id;
+      const created = await createFolder(name, targetId);
+      subFolders[name] = created;
+      return created.id;
+    }
+
+    const subChildrenCache = {};
+    async function getSubChildrenMap(subName) {
+      if (subChildrenCache[subName]) return subChildrenCache[subName];
+      const subId = await ensureSubfolder(subName);
+      const list = await listDriveChildren("'" + escQ(subId) + "' in parents and trashed = false");
+      const map = {};
+      list.forEach(function (f) { map[f.name] = f; });
+      subChildrenCache[subName] = { subId: subId, map: map };
+      return subChildrenCache[subName];
+    }
+
+    const paths = Object.keys(filesMap);
+    const activeSubFiles = { scenes: {}, notes: {} };
+
+    for (let i = 0; i < paths.length; i++) {
+      const relPath = paths[i];
+      const content = filesMap[relPath];
+      const mime = mimeForPath(relPath);
+      const parts = relPath.split('/');
+      if (parts.length === 1) {
+        const existing = rootByName[parts[0]];
+        if (existing) {
+          await updateMediaFile(existing.id, mime, content);
+        } else {
+          await createMultipartFile(parts[0], targetId, mime, content);
+        }
+      } else if (parts.length === 2 && (parts[0] === 'scenes' || parts[0] === 'notes')) {
+        const subName = parts[0];
+        const fileName = parts[1];
+        activeSubFiles[subName][fileName] = true;
+        const subInfo = await getSubChildrenMap(subName);
+        const existingSub = subInfo.map[fileName];
+        if (existingSub) {
+          await updateMediaFile(existingSub.id, mime, content);
+        } else {
+          await createMultipartFile(fileName, subInfo.subId, mime, content);
+        }
+      }
+    }
+
+    // Trash stale scenes / notes if subfolders exist
+    for (const subName of ['scenes', 'notes']) {
+      if (subFolders[subName]) {
+        const subInfo = await getSubChildrenMap(subName);
+        const names = Object.keys(subInfo.map);
+        for (let k = 0; k < names.length; k++) {
+          if (!activeSubFiles[subName][names[k]]) {
+            await trashFile(subInfo.map[names[k]].id);
+          }
+        }
+      }
+    }
+
+    return true;
+  }
+
+  async function linkFolder(folderId, currentProject) {
+    const result = await readProjectFromFolder(folderId);
+    saveLinkedMeta({
+      folderId: result.folderId,
+      folderName: result.folderName,
+      readOnly: result.readOnly
+    });
+
+    if (result.filesMap['project.json']) {
+      const loaded = StageCraft.Storage.deserializeFromFolderFiles(result.filesMap);
+      await StageCraft.Storage.saveCachedProject(loaded);
+      return {
+        action: 'loaded',
+        folderId: result.folderId,
+        folderName: result.folderName,
+        readOnly: result.readOnly,
+        project: loaded
+      };
+    }
+
+    if (result.readOnly) {
+      throw new Error('This Google Drive folder is read-only and does not contain a StageCraft project (project.json) yet.');
+    }
+
+    const filesMap = StageCraft.Storage.serializeToFolderFiles(currentProject);
+    await writeProjectToFolder(result.folderId, filesMap);
+    return {
+      action: 'initialized',
+      folderId: result.folderId,
+      folderName: result.folderName,
+      readOnly: false,
+      project: currentProject
+    };
+  }
+
+  async function refreshLinkedFolder() {
+    if (!linkedMeta || !linkedMeta.folderId) {
+      throw new Error('No Google Drive folder is linked.');
+    }
+    const result = await readProjectFromFolder(linkedMeta.folderId);
+    saveLinkedMeta({
+      folderId: result.folderId,
+      folderName: result.folderName,
+      readOnly: result.readOnly
+    });
+    if (!result.filesMap['project.json']) {
+      throw new Error('Linked Google Drive folder does not contain project.json.');
+    }
+    const loaded = StageCraft.Storage.deserializeFromFolderFiles(result.filesMap);
+    await StageCraft.Storage.saveCachedProject(loaded);
+    return {
+      folderId: result.folderId,
+      folderName: result.folderName,
+      readOnly: result.readOnly,
+      project: loaded
+    };
+  }
+
+  StageCraft.GoogleDrive = {
+    getClientId: getClientId,
+    setClientId: setClientId,
+    isSignedIn: isSignedIn,
+    signIn: signIn,
+    signOut: function () {
+      accessToken = null;
+      tokenExpiresAt = 0;
+    },
+    extractFolderId: extractFolderId,
+    listFolders: listFolders,
+    createFolder: createFolder,
+    inspectFolderAccess: inspectFolderAccess,
+    readProjectFromFolder: readProjectFromFolder,
+    writeProjectToFolder: writeProjectToFolder,
+    linkFolder: linkFolder,
+    refreshLinkedFolder: refreshLinkedFolder,
+    isLinked: function () {
+      return !!(linkedMeta && linkedMeta.folderId);
+    },
+    getLinkedInfo: function () {
+      return linkedMeta ? Object.assign({}, linkedMeta) : null;
+    },
+    unlink: function () {
+      saveLinkedMeta(null);
+    },
+    // Testing / offline simulation helper
+    setTransport: function (fn, mockToken) {
+      customTransport = fn || null;
+      if (mockToken) {
+        accessToken = mockToken;
+        tokenExpiresAt = Date.now() + 3600000;
+      } else if (!fn) {
+        accessToken = null;
+        tokenExpiresAt = 0;
+      }
+    }
+  };
+})(window);

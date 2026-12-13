@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stagecraft-offline-v13';
+const CACHE_NAME = 'stagecraft-offline-v14';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './src/demo-data.js',
   './src/zip.js',
   './src/storage.js',
+  './src/gdrive.js',
   './src/state.js',
   './src/stage.js',
   './src/animator.js',

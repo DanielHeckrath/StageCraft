@@ -51,7 +51,7 @@
 
     this.svg.addEventListener('pointerdown', function (e) {
       const state = StageCraft.Store.getState();
-      if (state.ui.readOnly || self.opts.forceReadOnly || StageCraft.isMobileViewport()) return;
+      if (state.ui.readOnly || state.ui.folderReadOnly || self.opts.forceReadOnly || StageCraft.isMobileViewport()) return;
       if (self.opts.isAnimating && self.opts.isAnimating()) return;
 
       const target = e.target.closest('[data-drag-role]');
@@ -425,7 +425,7 @@
       : (beatIndex > 0 ? scene.beats[beatIndex - 1] : null);
 
     const self = this;
-    const isReadOnly = !!(ui.readOnly || self.opts.forceReadOnly || StageCraft.isMobileViewport());
+    const isReadOnly = !!(ui.readOnly || ui.folderReadOnly || self.opts.forceReadOnly || StageCraft.isMobileViewport());
 
     // 1. Fixed Stage Props Layer
     const fixedLayer = el('g', { class: 'stage-fixed-props-layer' }, this.svg);

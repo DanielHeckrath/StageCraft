@@ -37,14 +37,16 @@
     const bar = container.querySelector('#scr-toolbar');
     const filename = (state.project.script && state.project.script.filename) || 'No script loaded';
     const hasText = !!(state.project.script && state.project.script.text);
+    const ro = !!(state.ui && state.ui.folderReadOnly);
+    if (ro) isEditSource = false;
 
     bar.innerHTML = [
       '<div class="toolbar-group">',
       '  <button type="button" class="btn btn-sm btn-secondary scr-drawer-toggle-btn" data-scr-act="toggle-drawer">&#9776; Scenes</button>',
       '  <span class="stage-dim-pill hide-on-mobile" title="Current Script File">' + StageCraft.escapeHtml(filename) + '</span>',
-      '  <button type="button" class="btn btn-sm btn-primary" data-scr-act="import">Import…</button>',
-      '  <button type="button" class="btn btn-sm ' + (isEditSource ? 'btn-accent' : 'btn-secondary') + '" data-scr-act="toggle-edit">' + (isEditSource ? 'Reader View' : 'Edit Source') + '</button>',
-      hasText ? '<button type="button" class="btn btn-sm btn-secondary" data-scr-act="sync-entities" title="Detect INT./EXT. scenes &amp; characters missing from production">Sync Scenes &amp; Cast…</button>' : '',
+      !ro ? '  <button type="button" class="btn btn-sm btn-primary" data-scr-act="import">Import…</button>' : '',
+      !ro ? '  <button type="button" class="btn btn-sm ' + (isEditSource ? 'btn-accent' : 'btn-secondary') + '" data-scr-act="toggle-edit">' + (isEditSource ? 'Reader View' : 'Edit Source') + '</button>' : '',
+      !ro && hasText ? '<button type="button" class="btn btn-sm btn-secondary" data-scr-act="sync-entities" title="Detect INT./EXT. scenes &amp; characters missing from production">Sync Scenes &amp; Cast…</button>' : '',
       hasText ? '<button type="button" class="btn btn-sm btn-ghost hide-on-mobile" data-scr-act="export">Export .fountain</button>' : '',
       '</div>',
       '<div class="toolbar-group scr-toolbar-right">',

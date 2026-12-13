@@ -2204,3 +2204,74 @@ kbd {
   flex-direction: column;
   gap: 2px;
 }
+
+/* Google Drive Folder Picker */
+.gdrive-auth-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.gd-help-details summary {
+  cursor: pointer;
+}
+.gd-setup-steps {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.gd-tabs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.gd-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+.gd-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 36vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  background: var(--bg);
+}
+.gd-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.gd-folder-open {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+}
+.gd-ro-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  background: rgba(240, 168, 48, 0.14);
+  padding: 1px 6px;
+  border-radius: 999px;
+}

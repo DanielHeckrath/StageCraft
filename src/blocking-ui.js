@@ -59,7 +59,7 @@
   }
 
   function isEffectiveReadOnly(state) {
-    return !!(state && state.ui && state.ui.readOnly) || StageCraft.isMobileViewport();
+    return !!(state && state.ui && (state.ui.readOnly || state.ui.folderReadOnly)) || StageCraft.isMobileViewport();
   }
 
   function renderToolbar(state) {
@@ -91,7 +91,7 @@
       })
       .join('');
 
-    if (StageCraft.isMobileViewport()) {
+    if (StageCraft.isMobileViewport() || ui.folderReadOnly) {
       bar.innerHTML = [
         '<div class="toolbar-group toolbar-group-mobile-grow">',
         '  <label class="sr-only" for="blk-scene-select">Active Scene</label>',
@@ -100,6 +100,9 @@
         '<div class="toolbar-group">',
         '  <button type="button" class="btn btn-sm ' + (project.stage.showZones ? 'btn-active' : 'btn-ghost') + '" data-blk-act="toggle-zones">' + StageCraft.UI_ICONS.grid + ' Zones</button>',
         '  <button type="button" class="btn btn-sm ' + (project.stage.showPaths ? 'btn-active' : 'btn-ghost') + '" data-blk-act="toggle-paths">Shadow &amp; Walk</button>',
+        ui.folderReadOnly && !StageCraft.isMobileViewport()
+          ? '  <button type="button" class="btn btn-sm btn-accent" data-blk-act="enter-ro">' + StageCraft.UI_ICONS.eye + ' Read-Only Scene</button>'
+          : '',
         '</div>'
       ].join('');
       return;
@@ -351,18 +354,19 @@
 
   function renderInspector(state) {
     const ins = container.querySelector('#blk-inspector');
-    if (state.ui.readOnly) {
-      ins.classList.remove('hidden');
-      lastRenderedContextKey = '';
-      renderReadOnlyPanel(state);
-      return;
-    }
-    if (StageCraft.isMobileViewport()) {
+    if (StageCraft.isMobileViewport() && !state.ui.readOnly) {
       lastRenderedContextKey = '';
       ins.classList.add('hidden');
       ins.innerHTML = '';
       return;
     }
+    if (state.ui.readOnly || state.ui.folderReadOnly) {
+      ins.classList.remove('hidden');
+      lastRenderedContextKey = '';
+      renderReadOnlyPanel(state);
+      return;
+    }
+    ins.classList.remove('hidden');
     ins.classList.remove('hidden');
 
     const scene = StageCraft.Store.getActiveScene();

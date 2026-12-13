@@ -23,7 +23,13 @@ Then open `http://localhost:8080` in Chrome or Edge to:
   - `scenes/<sceneId>.json` — Individual scene blocking, beats, props, and cues
   - `notes/index.json` & `notes/<noteId>.md` — Rehearsal notes in Markdown
 
-### Option 3: Hosting on GitHub Pages
+### Option 3: Syncing via Google Drive (Shared or Personal Folders)
+Use **Folder & Files → Connect Google Drive Folder…** to select a Google Drive folder (from **My Drive**, **Shared with me**, or by pasting a shared folder link):
+- Requires a Google OAuth 2.0 Web Client ID (enter it once in the Google Drive dialog; StageCraft automatically displays your current origin to add to *Authorized JavaScript origins* in Google Cloud Console).
+- **Read-Only Access Detection**: If you only have view/read-only access to the selected Google Drive folder or its files, StageCraft automatically switches into **Read-Only Mode** across Blocking, Script, Reading Rehearsals, and Notepad with all editing controls disabled.
+- Google's sign-in script is loaded lazily only when you click **Sign In with Google**, so offline startup remains completely self-contained.
+
+### Option 4: Hosting on GitHub Pages
 StageCraft uses relative asset paths (`./`), a `.nojekyll` marker, and a subpath-scoped PWA manifest and Service Worker so it works automatically at `https://<username>.github.io/<repo>/`.
 
 1. Push this repository to GitHub (on the `main` branch).

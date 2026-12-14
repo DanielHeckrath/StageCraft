@@ -10,6 +10,8 @@
   let searchQuery = '';
   let lastParsedRaw = null;
   let lastParsedObj = null;
+  let lastBodyScriptText = null;
+  let lastBodySearchQuery = null;
 
   function getParsed(text) {
     const raw = String(text || '');
@@ -107,6 +109,9 @@
       }
     });
 
+    const prevNavList = drawer.querySelector('#scr-scene-nav-list');
+    const prevNavScroll = prevNavList ? prevNavList.scrollTop : 0;
+
     drawer.innerHTML = [
       '<div class="scr-drawer-head">',
       '  <strong>Script Navigation</strong>',
@@ -126,6 +131,9 @@
         : '<p class="muted small p-2">No INT./EXT. scene headings found in script.</p>',
       '</div>'
     ].join('');
+
+    const nextNavList = drawer.querySelector('#scr-scene-nav-list');
+    if (nextNavList) nextNavList.scrollTop = prevNavScroll;
   }
 
   function renderBody(state, parsed) {
@@ -186,10 +194,16 @@
       });
     }).join('');
 
+    const prevBodyScroll = body.scrollTop;
     body.innerHTML = '<div class="fountain-paper">' +
       (q ? '' : titlePageHtml) +
       (elsHtml || '<p class="muted">No matching script lines.</p>') +
       '</div>';
+    if (rawText === lastBodyScriptText && q === lastBodySearchQuery) {
+      body.scrollTop = prevBodyScroll;
+    }
+    lastBodyScriptText = rawText;
+    lastBodySearchQuery = q;
   }
 
   function setDrawerOpen(open) {

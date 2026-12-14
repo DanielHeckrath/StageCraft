@@ -158,6 +158,12 @@
       ].join('');
     }).join('') || '<p class="muted">No reading sessions scheduled yet.</p>';
 
+    const prevTop = container.scrollTop;
+    const prevLeft = container.scrollLeft;
+    const tableScrolls = Array.from(container.querySelectorAll('.table-scroll')).map(function (el) {
+      return { left: el.scrollLeft, top: el.scrollTop };
+    });
+
     container.innerHTML = [
       '<div class="reading-layout">',
       '  <div class="reading-header">',
@@ -233,6 +239,15 @@
       '  </section>',
       '</div>'
     ].join('');
+
+    container.scrollTop = prevTop;
+    container.scrollLeft = prevLeft;
+    container.querySelectorAll('.table-scroll').forEach(function (el, idx) {
+      if (tableScrolls[idx]) {
+        el.scrollLeft = tableScrolls[idx].left;
+        el.scrollTop = tableScrolls[idx].top;
+      }
+    });
   }
 
   function bindEvents() {

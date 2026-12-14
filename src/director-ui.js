@@ -175,7 +175,9 @@
       });
     }).join('');
 
+    const prevScrollTop = pane.scrollTop;
     pane.innerHTML = '<div class="fountain-paper director-paper">' + html + '</div>';
+    pane.scrollTop = prevScrollTop;
 
     if (lastScrolledCursor !== cursorIdx) {
       lastScrolledCursor = cursorIdx;

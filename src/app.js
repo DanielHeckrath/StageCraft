@@ -33,6 +33,11 @@
 
   function renderApp(state, reason) {
     if (!state || !state.project) return;
+    if (reason === 'save-status') {
+      const saveBadge = document.getElementById('save-status-badge');
+      if (saveBadge) saveBadge.textContent = state.ui.saveStatus;
+      return;
+    }
     const shell = document.getElementById('app');
     shell.classList.toggle('is-readonly', !!state.ui.readOnly);
 
@@ -426,6 +431,40 @@
 
   let gdSyncInFlight = false;
 
+  function updateProgressElements(lblEl, pctEl, barEl, progress, busy) {
+    if (busy && progress) {
+      if (lblEl && progress.message) lblEl.textContent = progress.message;
+      const hasTotals = progress.total > 0;
+      const pct = hasTotals ? Math.max(0, Math.min(100, Math.round((progress.completed / progress.total) * 100))) : 0;
+      if (pctEl) pctEl.textContent = hasTotals ? pct + '%' : '';
+      if (barEl) {
+        barEl.classList.toggle('is-indeterminate', !hasTotals);
+        barEl.style.width = hasTotals ? pct + '%' : '40%';
+      }
+    } else if (!busy && barEl) {
+      barEl.classList.remove('is-indeterminate');
+      barEl.style.width = '0%';
+      if (pctEl) pctEl.textContent = '';
+    }
+  }
+
+  function setGlobalDriveSyncModal(busy, title, progress) {
+    gdSyncInFlight = !!busy;
+    const dlg = document.getElementById('dialog-gdrive-sync');
+    const titleEl = document.getElementById('gds-title');
+    const lblEl = document.getElementById('gds-label');
+    const pctEl = document.getElementById('gds-pct');
+    const barEl = document.getElementById('gds-bar');
+    if (busy && title && titleEl) titleEl.textContent = title;
+    updateProgressElements(lblEl, pctEl, barEl, progress, busy);
+    if (!dlg) return;
+    if (busy) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }
+
   function setGoogleDriveSyncing(busy, progress, activeBtn) {
     gdSyncInFlight = !!busy;
     const dlg = document.getElementById('dialog-gdrive');
@@ -435,20 +474,7 @@
     const progBar = document.getElementById('gd-sync-progress-bar');
 
     if (progBox) progBox.classList.toggle('hidden', !busy);
-    if (busy && progress) {
-      if (progLbl && progress.message) progLbl.textContent = progress.message;
-      const hasTotals = progress.total > 0;
-      const pct = hasTotals ? Math.max(0, Math.min(100, Math.round((progress.completed / progress.total) * 100))) : 0;
-      if (progPct) progPct.textContent = hasTotals ? pct + '%' : '';
-      if (progBar) {
-        progBar.classList.toggle('is-indeterminate', !hasTotals);
-        progBar.style.width = hasTotals ? pct + '%' : '40%';
-      }
-    } else if (!busy && progBar) {
-      progBar.classList.remove('is-indeterminate');
-      progBar.style.width = '0%';
-      if (progPct) progPct.textContent = '';
-    }
+    updateProgressElements(progLbl, progPct, progBar, progress, busy);
 
     if (dlg) {
       dlg
@@ -761,12 +787,21 @@
 
     document.getElementById('act-refresh-gdrive').addEventListener('click', async function () {
       folderMenu.classList.add('hidden');
+      if (gdSyncInFlight) return;
       try {
         if (!StageCraft.GoogleDrive.isSignedIn()) {
           await StageCraft.GoogleDrive.signIn();
         }
+        setGlobalDriveSyncModal(true, 'Refreshing from Google Drive', {
+          phase: 'inspecting',
+          message: 'Checking Google Drive folder…',
+          completed: 0,
+          total: 0
+        });
         const currProject = StageCraft.Store.getState().project;
-        const res = await StageCraft.GoogleDrive.refreshLinkedFolder(currProject);
+        const res = await StageCraft.GoogleDrive.refreshLinkedFolder(currProject, function (progress) {
+          setGlobalDriveSyncModal(true, 'Refreshing from Google Drive', progress);
+        });
         if (res.action === 'loaded') {
           StageCraft.Store.initProject(res.project, { save: false });
         }
@@ -783,19 +818,32 @@
         );
       } catch (err) {
         showToast(err.message || 'Could not refresh from Google Drive.', 'error');
+      } finally {
+        setGlobalDriveSyncModal(false);
       }
     });
 
     document.getElementById('act-save-gdrive-now').addEventListener('click', async function () {
       folderMenu.classList.add('hidden');
+      if (gdSyncInFlight) return;
       try {
         if (!StageCraft.GoogleDrive.isSignedIn()) {
           await StageCraft.GoogleDrive.signIn();
         }
-        const ok = await StageCraft.Store.saveNow();
+        setGlobalDriveSyncModal(true, 'Saving to Google Drive', {
+          phase: 'uploading',
+          message: 'Preparing files for upload…',
+          completed: 0,
+          total: 0
+        });
+        const ok = await StageCraft.Store.saveNow(function (progress) {
+          setGlobalDriveSyncModal(true, 'Saving to Google Drive', progress);
+        });
         showToast(ok ? 'Saved production files to Google Drive.' : 'Read-only folder cannot be saved.', ok ? 'success' : 'info');
       } catch (err) {
         showToast(err.message || 'Could not save to Google Drive.', 'error');
+      } finally {
+        setGlobalDriveSyncModal(false);
       }
     });
 
@@ -1102,6 +1150,13 @@
     document.getElementById('dialog-gdrive').addEventListener('cancel', function (e) {
       if (gdSyncInFlight) e.preventDefault();
     });
+
+    const gdSyncDlg = document.getElementById('dialog-gdrive-sync');
+    if (gdSyncDlg) {
+      gdSyncDlg.addEventListener('cancel', function (e) {
+        if (gdSyncInFlight) e.preventDefault();
+      });
+    }
 
     document.getElementById('dialog-gdrive').addEventListener('close', function () {
       if (!StageCraft.Store.getState().project) {

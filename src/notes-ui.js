@@ -63,6 +63,7 @@
     }).join('');
 
     const listEl = mainContainer.querySelector('#np-list');
+    const prevListScroll = listEl.scrollTop;
     listEl.innerHTML = list.length
       ? list.map(function (n) {
           const dt = n.updatedAt ? new Date(n.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -74,6 +75,7 @@
           ].join('');
         }).join('')
       : '<p class="muted small p-2">No matching notes.</p>';
+    listEl.scrollTop = prevListScroll;
 
     const editorEl = mainContainer.querySelector('#np-editor');
     if (!activeNote) {
@@ -119,6 +121,7 @@
     const recent = notes.slice(0, 6);
     const ro = !!(state.ui && state.ui.folderReadOnly);
 
+    const prevDrawerScroll = drawerContainer.scrollTop;
     drawerContainer.innerHTML = [
       !ro
         ? '<form id="qn-add-form" class="qn-form">' +
@@ -149,6 +152,7 @@
         : '<p class="muted small">No notes yet.</p>',
       '</div>'
     ].join('');
+    drawerContainer.scrollTop = prevDrawerScroll;
   }
 
   function bindEvents() {

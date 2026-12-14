@@ -2277,6 +2277,9 @@ kbd {
 }
 
 /* Onboarding Dialog */
+.app-dialog-sm {
+  width: min(440px, 92vw);
+}
 .app-dialog-md {
   width: min(520px, 94vw);
 }
@@ -2334,6 +2337,9 @@ kbd {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+.gd-sync-progress-modal {
+  margin-top: 0;
 }
 .gd-sync-progress-head {
   display: flex;

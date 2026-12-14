@@ -234,7 +234,7 @@
       emit('folder-status');
     },
 
-    saveNow: async function () {
+    saveNow: async function (onProgress) {
       if (!project) return false;
       if (ui.folderReadOnly) {
         ui.saveStatus = computeStatusLabel();
@@ -250,7 +250,7 @@
           return false;
         }
         const filesMap = StageCraft.Storage.serializeToFolderFiles(project);
-        await StageCraft.GoogleDrive.writeProjectToFolder(null, filesMap);
+        await StageCraft.GoogleDrive.writeProjectToFolder(null, filesMap, onProgress);
         ui.saveStatus = computeStatusLabel();
         emit('save-status');
         return true;
@@ -346,29 +346,38 @@
     updateStageSettings: function (patch) {
       if (isWriteBlocked()) return;
       pushUndo();
+      const prevW = Number(project.stage.width) || 12;
+      const prevD = Number(project.stage.depth) || 8;
       project.stage = Object.assign({}, project.stage, patch);
       project.stage.width = StageCraft.clamp(Number(project.stage.width) || 12, 3, 40);
       project.stage.depth = StageCraft.clamp(Number(project.stage.depth) || 8, 3, 40);
-      // Clamp existing entities inside new bounds
+      // Proportionally adjust and clamp existing entities inside new bounds
       const w = project.stage.width;
       const d = project.stage.depth;
+      const scaleX = prevW > 0 ? w / prevW : 1;
+      const scaleY = prevD > 0 ? d / prevD : 1;
+      const resized = scaleX !== 1 || scaleY !== 1;
+      function adjustCoord(val, factor, bound) {
+        if (!resized) return StageCraft.clamp(val, 0.2, bound - 0.2);
+        return StageCraft.clamp(Math.round((Number(val) || 0) * factor * 100) / 100, 0.2, bound - 0.2);
+      }
       project.scenes.forEach(function (scene) {
         scene.fixedProps.forEach(function (fp) {
-          fp.x = StageCraft.clamp(fp.x, 0.2, w - 0.2);
-          fp.y = StageCraft.clamp(fp.y, 0.2, d - 0.2);
+          fp.x = adjustCoord(fp.x, scaleX, w);
+          fp.y = adjustCoord(fp.y, scaleY, d);
         });
         scene.beats.forEach(function (b) {
           Object.keys(b.characters || {}).forEach(function (cid) {
-            b.characters[cid].x = StageCraft.clamp(b.characters[cid].x, 0.2, w - 0.2);
-            b.characters[cid].y = StageCraft.clamp(b.characters[cid].y, 0.2, d - 0.2);
+            b.characters[cid].x = adjustCoord(b.characters[cid].x, scaleX, w);
+            b.characters[cid].y = adjustCoord(b.characters[cid].y, scaleY, d);
             (b.characters[cid].waypoints || []).forEach(function (wp) {
-              wp.x = StageCraft.clamp(wp.x, 0.2, w - 0.2);
-              wp.y = StageCraft.clamp(wp.y, 0.2, d - 0.2);
+              wp.x = adjustCoord(wp.x, scaleX, w);
+              wp.y = adjustCoord(wp.y, scaleY, d);
             });
           });
           Object.keys(b.mobileProps || {}).forEach(function (pid) {
-            b.mobileProps[pid].x = StageCraft.clamp(b.mobileProps[pid].x, 0.2, w - 0.2);
-            b.mobileProps[pid].y = StageCraft.clamp(b.mobileProps[pid].y, 0.2, d - 0.2);
+            b.mobileProps[pid].x = adjustCoord(b.mobileProps[pid].x, scaleX, w);
+            b.mobileProps[pid].y = adjustCoord(b.mobileProps[pid].y, scaleY, d);
           });
         });
       });

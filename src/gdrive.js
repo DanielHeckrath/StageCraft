@@ -10,6 +10,7 @@
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
   const FOLDER_MIME = 'application/vnd.google-apps.folder';
+  const MAX_CONCURRENT_REQUESTS = 6;
 
   let accessToken = null;
   let tokenExpiresAt = 0;
@@ -344,6 +345,25 @@
     );
   }
 
+  async function runParallel(items, limit, worker) {
+    const list = items || [];
+    if (!list.length) return [];
+    const results = new Array(list.length);
+    let nextIdx = 0;
+    const workerCount = Math.min(Math.max(1, limit || 1), list.length);
+    const workers = [];
+    for (let w = 0; w < workerCount; w++) {
+      workers.push((async function () {
+        while (nextIdx < list.length) {
+          const idx = nextIdx++;
+          results[idx] = await worker(list[idx], idx);
+        }
+      })());
+    }
+    await Promise.all(workers);
+    return results;
+  }
+
   async function readProjectFromFolder(folderId, onProgress, preloadedInfo) {
     let info = preloadedInfo;
     if (!info) {
@@ -353,18 +373,13 @@
 
     const filesMap = {};
     const toDownload = [];
+    const subEntries = [];
     const rootEntries = info.rootChildren || [];
 
     for (let i = 0; i < rootEntries.length; i++) {
       const entry = rootEntries[i];
       if (entry.mimeType === FOLDER_MIME && (entry.name === 'scenes' || entry.name === 'notes')) {
-        const subFiles = await listDriveChildren("'" + escQ(entry.id) + "' in parents and trashed = false");
-        for (let j = 0; j < subFiles.length; j++) {
-          const sf = subFiles[j];
-          if (sf.mimeType !== FOLDER_MIME && (sf.name.endsWith('.json') || sf.name.endsWith('.md'))) {
-            toDownload.push({ relPath: entry.name + '/' + sf.name, fileId: sf.id });
-          }
-        }
+        subEntries.push(entry);
       } else if (
         entry.mimeType !== FOLDER_MIME &&
         (entry.name.endsWith('.json') || entry.name.endsWith('.md') || entry.name.endsWith('.fountain'))
@@ -377,20 +392,40 @@
       }
     }
 
+    if (subEntries.length > 0) {
+      const subListings = await Promise.all(subEntries.map(function (entry) {
+        return listDriveChildren("'" + escQ(entry.id) + "' in parents and trashed = false").then(function (subFiles) {
+          return { name: entry.name, files: subFiles };
+        });
+      }));
+      subListings.forEach(function (sl) {
+        for (let j = 0; j < sl.files.length; j++) {
+          const sf = sl.files[j];
+          if (sf.mimeType !== FOLDER_MIME && (sf.name.endsWith('.json') || sf.name.endsWith('.md'))) {
+            toDownload.push({ relPath: sl.name + '/' + sf.name, fileId: sf.id });
+          }
+        }
+      });
+    }
+
     const total = toDownload.length;
     if (total === 0) {
       emitProgress(onProgress, 'downloading', 'Reading folder contents…', 1, 1);
-    }
-    for (let k = 0; k < total; k++) {
-      const item = toDownload[k];
-      emitProgress(
-        onProgress,
-        'downloading',
-        'Downloading ' + item.relPath + ' (' + (k + 1) + '/' + total + ')…',
-        k + 1,
-        total
-      );
-      filesMap[item.relPath] = await downloadFileText(item.fileId);
+    } else {
+      emitProgress(onProgress, 'downloading', 'Downloading files (0/' + total + ')…', 0, total);
+      let completed = 0;
+      await runParallel(toDownload, MAX_CONCURRENT_REQUESTS, async function (item) {
+        const text = await downloadFileText(item.fileId);
+        filesMap[item.relPath] = text;
+        completed++;
+        emitProgress(
+          onProgress,
+          'downloading',
+          'Downloading files (' + completed + '/' + total + ')…',
+          completed,
+          total
+        );
+      });
     }
 
     return {
@@ -485,23 +520,26 @@
       return subChildrenCache[subName];
     }
 
-    // Write project.json last so contentHash & updatedAt act as commit marker
-    const paths = Object.keys(filesMap).sort(function (a, b) {
-      if (a === 'project.json') return 1;
-      if (b === 'project.json') return -1;
-      return a < b ? -1 : a > b ? 1 : 0;
-    });
+    const allPaths = Object.keys(filesMap);
+    const hasProjectJson = Object.prototype.hasOwnProperty.call(filesMap, 'project.json');
+    const assetPaths = allPaths.filter(function (p) { return p !== 'project.json'; }).sort();
     const activeSubFiles = { scenes: {}, notes: {} };
 
-    for (let i = 0; i < paths.length; i++) {
-      const relPath = paths[i];
-      emitProgress(
-        onProgress,
-        'uploading',
-        'Uploading ' + relPath + ' (' + (i + 1) + '/' + paths.length + ')…',
-        i + 1,
-        paths.length
-      );
+    // Pre-resolve existing/new subfolders once before parallel asset uploads
+    const subNamesToPrepare = [];
+    ['scenes', 'notes'].forEach(function (subName) {
+      const hasFilesInSub = assetPaths.some(function (p) { return p.indexOf(subName + '/') === 0; });
+      if (hasFilesInSub || subFolders[subName]) {
+        subNamesToPrepare.push(subName);
+      }
+    });
+    if (subNamesToPrepare.length > 0) {
+      await Promise.all(subNamesToPrepare.map(function (subName) {
+        return getSubChildrenMap(subName);
+      }));
+    }
+
+    async function uploadSingleFile(relPath) {
       const content = filesMap[relPath];
       const mime = mimeForPath(relPath);
       const parts = relPath.split('/');
@@ -526,17 +564,51 @@
       }
     }
 
-    // Trash stale scenes / notes if subfolders exist
-    for (const subName of ['scenes', 'notes']) {
-      if (subFolders[subName]) {
-        const subInfo = await getSubChildrenMap(subName);
-        const names = Object.keys(subInfo.map);
-        for (let k = 0; k < names.length; k++) {
-          if (!activeSubFiles[subName][names[k]]) {
-            await trashFile(subInfo.map[names[k]].id);
+    const total = assetPaths.length + (hasProjectJson ? 1 : 0);
+    let completed = 0;
+    if (total > 0) {
+      emitProgress(onProgress, 'uploading', 'Uploading files (0/' + total + ')…', 0, total);
+    }
+
+    await runParallel(assetPaths, MAX_CONCURRENT_REQUESTS, async function (relPath) {
+      await uploadSingleFile(relPath);
+      completed++;
+      emitProgress(
+        onProgress,
+        'uploading',
+        'Uploading files (' + completed + '/' + total + ')…',
+        completed,
+        total
+      );
+    });
+
+    // Trash stale scenes / notes in parallel if subfolders exist
+    const staleIds = [];
+    ['scenes', 'notes'].forEach(function (subName) {
+      if (subFolders[subName] && subChildrenCache[subName]) {
+        const map = subChildrenCache[subName].map;
+        Object.keys(map).forEach(function (name) {
+          if (!activeSubFiles[subName][name]) {
+            staleIds.push(map[name].id);
           }
-        }
+        });
       }
+    });
+    if (staleIds.length > 0) {
+      await runParallel(staleIds, MAX_CONCURRENT_REQUESTS, trashFile);
+    }
+
+    // Write project.json last so contentHash & updatedAt act as commit marker
+    if (hasProjectJson) {
+      await uploadSingleFile('project.json');
+      completed++;
+      emitProgress(
+        onProgress,
+        'uploading',
+        'Finalizing project.json (' + completed + '/' + total + ')…',
+        completed,
+        total
+      );
     }
 
     if (filesMap['project.json'] && linkedMeta && linkedMeta.folderId === targetId) {

@@ -400,6 +400,27 @@
     </div>
   </dialog>
 
+  <!-- Google Drive Background Refresh/Save Progress Dialog -->
+  <dialog id="dialog-gdrive-sync" class="app-dialog app-dialog-sm">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2 id="gds-title">Syncing with Google Drive</h2>
+      </div>
+      <div class="dialog-body">
+        <div class="gd-sync-progress gd-sync-progress-modal" role="status" aria-live="polite">
+          <div class="gd-sync-progress-head">
+            <span class="gd-spinner" aria-hidden="true"></span>
+            <span id="gds-label">Connecting to Google Drive…</span>
+            <span id="gds-pct" class="muted small ml-auto"></span>
+          </div>
+          <div class="gd-progress-track">
+            <div id="gds-bar" class="gd-progress-bar" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Onboarding / Welcome Dialog -->
   <dialog id="dialog-onboarding" class="app-dialog app-dialog-md">
     <div class="dialog-card">

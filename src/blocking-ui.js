@@ -8,6 +8,9 @@
   let animator = null;
   let propIconFilter = '';
   let lastRenderedContextKey = '';
+  let lastTimelineSceneId = '';
+  let lastInspectorSceneId = '';
+  let lastInspectorBeatId = '';
 
   function syncInputValue(inputEl, val) {
     if (!inputEl) return;
@@ -222,6 +225,7 @@
       return k.indexOf(q) !== -1 || StageCraft.PROP_ICONS[k].label.toLowerCase().indexOf(q) !== -1;
     });
 
+    const prevScrollTop = pal.scrollTop;
     pal.innerHTML = [
       '<div class="panel-section">',
       '  <div class="panel-title">Characters</div>',
@@ -248,6 +252,7 @@
       '  </div>',
       '</div>'
     ].join('');
+    pal.scrollTop = prevScrollTop;
   }
 
   function describeCharacterMovement(cid, state) {
@@ -340,6 +345,10 @@
       ].join('');
     }).join('');
 
+    const prevScrollTop = (lastInspectorSceneId === scene.id) ? ins.scrollTop : 0;
+    lastInspectorSceneId = scene.id;
+    lastInspectorBeatId = beat.id;
+
     ins.innerHTML = [
       '<div class="panel-section">',
       '  <div class="panel-title">On Stage (Beat ' + (state.ui.activeBeatIndex + 1) + ')</div>',
@@ -350,6 +359,7 @@
       '  <div class="ro-beat-list">' + beatRows + '</div>',
       '</div>'
     ].join('');
+    ins.scrollTop = prevScrollTop;
   }
 
   function renderInspector(state) {
@@ -460,6 +470,16 @@
     }
 
     lastRenderedContextKey = contextKey;
+    const sameSceneAndBeat = (lastInspectorSceneId === scene.id && lastInspectorBeatId === beat.id);
+    const prevScrollTop = sameSceneAndBeat ? ins.scrollTop : 0;
+    lastInspectorSceneId = scene.id;
+    lastInspectorBeatId = beat.id;
+
+    renderInspectorContent(state, ins, scene, beat, sel);
+    ins.scrollTop = prevScrollTop;
+  }
+
+  function renderInspectorContent(state, ins, scene, beat, sel) {
 
     // 1. Character Inspector
     if (sel && sel.type === 'character' && beat.characters[sel.id]) {
@@ -640,13 +660,18 @@
     ].join('');
   }
 
-  function renderTimeline(state) {
+  function renderTimeline(state, reason) {
     const bar = container.querySelector('#blk-timeline');
     const scene = StageCraft.Store.getActiveScene();
     if (!scene) {
+      lastTimelineSceneId = '';
       bar.innerHTML = '';
       return;
     }
+
+    const prevStrip = bar.querySelector('.beat-strip');
+    const prevScrollLeft = (prevStrip && lastTimelineSceneId === scene.id) ? prevStrip.scrollLeft : 0;
+    lastTimelineSceneId = scene.id;
 
     const playing = state.ui.playback.isPlaying;
     const ro = isEffectiveReadOnly(state);
@@ -691,6 +716,17 @@
         ? '<button type="button" class="btn btn-sm btn-secondary add-beat-btn" data-blk-act="add-beat">+ Add Beat</button>'
         : ''
     ].join('');
+
+    const nextStrip = bar.querySelector('.beat-strip');
+    if (nextStrip) {
+      nextStrip.scrollLeft = prevScrollLeft;
+      if (reason === 'beat-add') {
+        const activeCard = nextStrip.querySelector('.beat-card.active');
+        if (activeCard && activeCard.scrollIntoView) {
+          activeCard.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+        }
+      }
+    }
   }
 
   function bindEvents() {
@@ -1008,7 +1044,7 @@
         stageView.render(state);
       }
       renderInspector(state);
-      renderTimeline(state);
+      renderTimeline(state, reason);
     },
 
     getAnimator: function () {

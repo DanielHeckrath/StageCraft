@@ -12,6 +12,84 @@
   let lastParsedObj = null;
   let lastBodyScriptText = null;
   let lastBodySearchQuery = null;
+  let lastScrolledCursor = 0;
+  let pendingScrollBlock = 'center';
+  let peekedIndices = {};
+
+  function getActiveHighlightKeys(state) {
+    const hl = (state && state.ui && state.ui.highlightedCharacters) || {};
+    return Object.keys(hl).filter(function (k) { return !!hl[k]; });
+  }
+
+  function clampCursor(idx, total) {
+    if (!total) return 0;
+    return StageCraft.clamp(Number(idx) || 0, 0, total);
+  }
+
+  function setCursor(nextIdx, scrollBlock) {
+    peekedIndices = {};
+    pendingScrollBlock = scrollBlock || 'center';
+    lastScrolledCursor = -1;
+    StageCraft.Store.setScriptCursorIndex(nextIdx);
+  }
+
+  function stepCursor(delta) {
+    if (isEditSource) return;
+    const state = StageCraft.Store.getState();
+    const parsed = getParsed(state.project && state.project.script && state.project.script.text);
+    const total = parsed.elements.length;
+    if (!total) return;
+    const curr = clampCursor(state.ui.scriptCursorIndex, total);
+    const next = StageCraft.clamp(curr + delta, 0, total);
+    if (next !== curr) {
+      setCursor(next, 'center');
+    }
+  }
+
+  function jumpToNextHighlightedCue() {
+    if (isEditSource) return;
+    const state = StageCraft.Store.getState();
+    const parsed = getParsed(state.project && state.project.script && state.project.script.text);
+    const activeKeys = getActiveHighlightKeys(state);
+    if (!activeKeys.length) {
+      StageCraft.Store.toast('Highlight at least one character first to jump to their next cue.', 'info');
+      StageCraft.App.openScriptHighlightsDialog();
+      return;
+    }
+    const hl = state.ui.highlightedCharacters || {};
+    const total = parsed.elements.length;
+    const curr = clampCursor(state.ui.scriptCursorIndex, total);
+    let anyHl = false;
+    for (let h = 0; h < total; h++) {
+      const el = parsed.elements[h];
+      if (el.type === 'dialogue_block' && !!hl[el.characterKey]) {
+        anyHl = true;
+        const cueIdx = Math.max(0, h - 1);
+        if (cueIdx > curr) {
+          setCursor(cueIdx, 'center');
+          return;
+        }
+      }
+    }
+    StageCraft.Store.toast(
+      !anyHl
+        ? 'No lines found in this script for the highlighted character(s).'
+        : 'Reached the last highlighted cue in the script.',
+      'info'
+    );
+  }
+
+  function toggleHideMyLines() {
+    const state = StageCraft.Store.getState();
+    const next = !state.ui.hideHighlightedLines;
+    if (next && !getActiveHighlightKeys(state).length) {
+      StageCraft.Store.toast('Highlight your character(s) first to hide their lines.', 'info');
+      StageCraft.App.openScriptHighlightsDialog();
+      return;
+    }
+    peekedIndices = {};
+    StageCraft.Store.setHideHighlightedLines(next);
+  }
 
   function getParsed(text) {
     const raw = String(text || '');
@@ -25,6 +103,7 @@
     container.innerHTML = [
       '<div class="script-layout">',
       '  <div class="script-toolbar" id="scr-toolbar"></div>',
+      '  <div class="script-progress-bar hidden" id="scr-progress-bar"></div>',
       '  <div class="script-workspace">',
       '    <div class="scr-drawer-backdrop" id="scr-drawer-backdrop" data-scr-act="close-drawer"></div>',
       '    <aside class="scr-nav-drawer" id="scr-nav-drawer" aria-label="Script Scenes &amp; Highlights"></aside>',
@@ -46,9 +125,9 @@
       '<div class="toolbar-group">',
       '  <button type="button" class="btn btn-sm btn-secondary scr-drawer-toggle-btn" data-scr-act="toggle-drawer">&#9776; Scenes</button>',
       '  <span class="stage-dim-pill hide-on-mobile" title="Current Script File">' + StageCraft.escapeHtml(filename) + '</span>',
-      !ro ? '  <button type="button" class="btn btn-sm btn-primary" data-scr-act="import">Import…</button>' : '',
+      !ro ? '  <button type="button" class="btn btn-sm btn-primary' + (hasText ? ' hide-on-mobile' : '') + '" data-scr-act="import">Import…</button>' : '',
       !ro ? '  <button type="button" class="btn btn-sm ' + (isEditSource ? 'btn-accent' : 'btn-secondary') + '" data-scr-act="toggle-edit">' + (isEditSource ? 'Reader View' : 'Edit Source') + '</button>' : '',
-      !ro && hasText ? '<button type="button" class="btn btn-sm btn-secondary" data-scr-act="sync-entities" title="Detect INT./EXT. scenes &amp; characters missing from production">Sync Scenes &amp; Cast…</button>' : '',
+      !ro && hasText ? '<button type="button" class="btn btn-sm btn-secondary hide-on-mobile" data-scr-act="sync-entities" title="Detect INT./EXT. scenes &amp; characters missing from production">Sync Scenes &amp; Cast…</button>' : '',
       hasText ? '<button type="button" class="btn btn-sm btn-ghost hide-on-mobile" data-scr-act="export">Export .fountain</button>' : '',
       '</div>',
       '<div class="toolbar-group scr-toolbar-right">',
@@ -111,6 +190,15 @@
 
     const prevNavList = drawer.querySelector('#scr-scene-nav-list');
     const prevNavScroll = prevNavList ? prevNavList.scrollTop : 0;
+    const ro = !!(state.ui && state.ui.folderReadOnly);
+    const hasText = !!(state.project.script && state.project.script.text);
+    const mobileActionsHtml = (!ro || hasText)
+      ? '<div class="scr-drawer-mobile-actions">' +
+        (!ro ? '<button type="button" class="btn btn-sm btn-secondary" data-scr-act="import">Import…</button>' : '') +
+        (!ro && hasText ? '<button type="button" class="btn btn-sm btn-secondary" data-scr-act="sync-entities">Sync Cast &amp; Scenes…</button>' : '') +
+        (hasText ? '<button type="button" class="btn btn-sm btn-ghost" data-scr-act="export">Export .fountain</button>' : '') +
+        '</div>'
+      : '';
 
     drawer.innerHTML = [
       '<div class="scr-drawer-head">',
@@ -124,6 +212,7 @@
       hlDots ? '<span class="hl-dots-inline">' + hlDots + '</span>' : '',
       '  </button>',
       '</div>',
+      mobileActionsHtml,
       '<div class="scr-drawer-scenes-title">Scenes (' + sceneCounter + ')</div>',
       '<div class="scr-scene-nav-list" id="scr-scene-nav-list">',
       navItems.length
@@ -134,6 +223,41 @@
 
     const nextNavList = drawer.querySelector('#scr-scene-nav-list');
     if (nextNavList) nextNavList.scrollTop = prevNavScroll;
+  }
+
+  function renderProgressBar(state, parsed) {
+    const bar = container.querySelector('#scr-progress-bar');
+    if (!bar) return;
+    const total = (parsed && parsed.elements && parsed.elements.length) || 0;
+    const shouldHide = isEditSource || !total;
+    bar.classList.toggle('hidden', shouldHide);
+    if (shouldHide) return;
+
+    const cursorIdx = clampCursor(state.ui.scriptCursorIndex, total);
+    const activeHlKeys = getActiveHighlightKeys(state);
+    const hideActive = !!state.ui.hideHighlightedLines && activeHlKeys.length > 0;
+    const counterLabel = cursorIdx >= total
+      ? ('Done (' + total + '/' + total + ')')
+      : ('Line ' + (cursorIdx + 1) + '/' + total);
+
+    bar.innerHTML = [
+      '<progress class="scr-progress-track" max="' + total + '" value="' + Math.min(cursorIdx, total) + '" aria-label="Script reading progress"></progress>',
+      '<div class="scr-prog-steps">',
+      '  <button type="button" class="btn btn-sm btn-secondary scr-step-prev" data-scr-act="step-prev"' + (cursorIdx <= 0 ? ' disabled' : '') + '>&larr; Prev</button>',
+      '  <button type="button" class="btn btn-sm btn-accent scr-step-cue" data-scr-act="next-hl-cue" title="Jump to the line before the next highlighted character\'s line">Next Cue</button>',
+      '  <button type="button" class="btn btn-sm btn-primary scr-step-next" data-scr-act="step-next"' + (cursorIdx >= total ? ' disabled' : '') + '>Next <span class="hide-on-mobile">(Space)</span><span class="show-on-mobile" aria-hidden="true">&rarr;</span></button>',
+      '</div>',
+      '<div class="scr-prog-secondary">',
+      '  <div class="scr-prog-meta">',
+      '    <button type="button" class="btn btn-sm btn-ghost scr-step-reset" data-scr-act="step-reset"' + (cursorIdx <= 0 ? ' disabled' : '') + '>Reset</button>',
+      '    <span class="stage-dim-pill" id="scr-step-counter">' + counterLabel + '</span>',
+      '  </div>',
+      '  <div class="scr-prog-learn">',
+      '    <button type="button" class="btn btn-sm ' + (hideActive ? 'btn-active' : 'btn-secondary') + ' scr-hide-btn" data-scr-act="toggle-hide-lines" aria-pressed="' + String(hideActive) + '" title="Hide lines for highlighted characters until stepped past">Hide <span class="hide-on-mobile">My </span>Lines' + (hideActive ? ' <span class="pill-count">' + activeHlKeys.length + '</span>' : '') + '</button>',
+      '    <button type="button" class="btn btn-sm btn-ghost scr-hl-btn" data-scr-act="open-highlights" title="Choose highlighted characters"><span class="hide-on-mobile">Highlights</span><span class="show-on-mobile">Cast</span>' + (activeHlKeys.length ? ' <span class="pill-count">' + activeHlKeys.length + '</span>' : '') + '</button>',
+      '  </div>',
+      '</div>'
+    ].join('');
   }
 
   function renderBody(state, parsed) {
@@ -185,25 +309,52 @@
       : parsed.elements;
 
     const linksByScriptId = StageCraft.Store.getBeatLinksByScriptId();
-    const elsHtml = visibleEls.map(function (el) {
-      return StageCraft.Fountain.renderElementHtml(el, {
-        project: state.project,
-        highlights: state.ui.highlightedCharacters,
-        dimOthers: state.ui.dimUnhighlighted,
-        linksByScriptId: linksByScriptId
-      });
-    }).join('');
+    const cursorIdx = clampCursor(state.ui.scriptCursorIndex, parsed.elements.length);
+    const hideActive = !!state.ui.hideHighlightedLines && getActiveHighlightKeys(state).length > 0;
+    const elsHtml = StageCraft.Fountain.renderElementsHtml(visibleEls, {
+      project: state.project,
+      highlights: state.ui.highlightedCharacters,
+      dimOthers: state.ui.dimUnhighlighted,
+      linksByScriptId: linksByScriptId,
+      activeIndex: cursorIdx,
+      hideHighlightedLines: hideActive,
+      peekedIndices: peekedIndices
+    });
+
+    const endBannerHtml = parsed.elements.length > 0 && cursorIdx >= parsed.elements.length && !q
+      ? '<div class="fountain-end-banner" data-script-end="1">End of script &mdash; all lines revealed</div>'
+      : '';
 
     const prevBodyScroll = body.scrollTop;
-    body.innerHTML = '<div class="fountain-paper">' +
+    body.innerHTML = '<div class="fountain-paper script-paper">' +
       (q ? '' : titlePageHtml) +
       (elsHtml || '<p class="muted">No matching script lines.</p>') +
+      endBannerHtml +
       '</div>';
     if (rawText === lastBodyScriptText && q === lastBodySearchQuery) {
       body.scrollTop = prevBodyScroll;
     }
     lastBodyScriptText = rawText;
     lastBodySearchQuery = q;
+
+    if (lastScrolledCursor !== cursorIdx) {
+      lastScrolledCursor = cursorIdx;
+      const scrollMode = pendingScrollBlock || 'center';
+      pendingScrollBlock = 'center';
+      if (cursorIdx >= parsed.elements.length) {
+        const endEl = body.querySelector('[data-script-end="1"]');
+        if (endEl && endEl.scrollIntoView) {
+          endEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      } else if (cursorIdx === 0 && scrollMode === 'start') {
+        body.scrollTop = 0;
+      } else {
+        const activeEl = body.querySelector('[data-director-current="1"]');
+        if (activeEl && activeEl.scrollIntoView) {
+          activeEl.scrollIntoView({ block: scrollMode, behavior: 'smooth' });
+        }
+      }
+    }
   }
 
   function setDrawerOpen(open) {
@@ -220,6 +371,7 @@
       if (actBtn) {
         const act = actBtn.getAttribute('data-scr-act');
         if (act === 'import') {
+          setDrawerOpen(false);
           container.querySelector('#scr-file-input').click();
         } else if (act === 'toggle-edit') {
           isEditSource = !isEditSource;
@@ -232,7 +384,18 @@
         } else if (act === 'open-highlights') {
           setDrawerOpen(false);
           StageCraft.App.openScriptHighlightsDialog();
+        } else if (act === 'step-prev') {
+          stepCursor(-1);
+        } else if (act === 'step-next') {
+          stepCursor(1);
+        } else if (act === 'step-reset') {
+          setCursor(0, 'start');
+        } else if (act === 'next-hl-cue') {
+          jumpToNextHighlightedCue();
+        } else if (act === 'toggle-hide-lines') {
+          toggleHideMyLines();
         } else if (act === 'sync-entities') {
+          setDrawerOpen(false);
           const st = StageCraft.Store.getState();
           const parsed = getParsed(st.project.script && st.project.script.text);
           const analysis = StageCraft.Store.analyzeScriptImport(parsed);
@@ -242,6 +405,7 @@
             StageCraft.App.openScriptImportDialog(parsed, (st.project.script && st.project.script.filename) || 'script');
           }
         } else if (act === 'export') {
+          setDrawerOpen(false);
           const st = StageCraft.Store.getState();
           const text = (st.project.script && st.project.script.text) || '';
           const name = (st.project.script && st.project.script.filename) || 'script.fountain';
@@ -259,6 +423,17 @@
         return;
       }
 
+      const peekBtn = e.target.closest('[data-scr-peek]');
+      if (peekBtn) {
+        e.stopPropagation();
+        const idx = Number(peekBtn.getAttribute('data-scr-peek'));
+        peekedIndices[idx] = !peekedIndices[idx];
+        const st = StageCraft.Store.getState();
+        const parsed = getParsed(st.project && st.project.script && st.project.script.text);
+        renderBody(st, parsed);
+        return;
+      }
+
       const scrollBtn = e.target.closest('[data-scroll-el]');
       if (scrollBtn) {
         const elId = scrollBtn.getAttribute('data-scroll-el');
@@ -272,10 +447,17 @@
           });
         }
         setDrawerOpen(false);
-        const body = container.querySelector('#scr-body');
-        const target = body && body.querySelector('[data-script-id="' + elId + '"]');
-        if (target && target.scrollIntoView) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const st = StageCraft.Store.getState();
+        const parsed = getParsed(st.project && st.project.script && st.project.script.text);
+        const foundEl = (parsed.elements || []).find(function (el) { return el.id === elId; });
+        if (foundEl) {
+          setCursor(foundEl.index, 'start');
+        } else {
+          const body = container.querySelector('#scr-body');
+          const target = body && body.querySelector('[data-script-id="' + elId + '"]');
+          if (target && target.scrollIntoView) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
         }
         return;
       }
@@ -286,6 +468,15 @@
         StageCraft.Store.setActiveScene(parts[0]);
         StageCraft.Store.setActiveBeatIndex(Number(parts[1]) || 0);
         StageCraft.Store.setActiveTab('blocking');
+        return;
+      }
+
+      if (!isEditSource && !e.target.closest('button, a, input')) {
+        const lineEl = e.target.closest('[data-script-idx]');
+        if (lineEl) {
+          const idx = Number(lineEl.getAttribute('data-script-idx'));
+          setCursor(idx, 'nearest');
+        }
       }
     });
 
@@ -342,6 +533,7 @@
     if (!container || !state.project) return;
     const parsed = getParsed(state.project.script && state.project.script.text);
     renderToolbar(state, parsed);
+    renderProgressBar(state, parsed);
     renderNavDrawer(state, parsed);
     renderBody(state, parsed);
   }
@@ -355,6 +547,16 @@
     render: render,
     getParsed: function (text) {
       return getParsed(text);
+    },
+    stepForward: function () {
+      stepCursor(1);
+    },
+    stepBackward: function () {
+      stepCursor(-1);
+    },
+    jumpToNextHighlightedCue: jumpToNextHighlightedCue,
+    isEditingSource: function () {
+      return isEditSource;
     }
   };
 })(window);

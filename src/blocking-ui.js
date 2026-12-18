@@ -208,7 +208,7 @@
             '</div>'
           ].join('');
         }).join('')
-      : '<p class="muted small">No characters yet. Add characters in Reading Rehearsals.</p>';
+      : '<p class="muted small">No characters yet. Add characters in Rehearsals.</p>';
 
     const shapes = [
       { id: 'rect', label: 'Rectangle' },

@@ -165,15 +165,13 @@
     const cursorIdx = StageCraft.clamp(state.ui.directorCursorIndex || 0, 0, parsed.elements.length - 1);
     const linksByScriptId = StageCraft.Store.getBeatLinksByScriptId();
 
-    const html = parsed.elements.map(function (el) {
-      return StageCraft.Fountain.renderElementHtml(el, {
-        project: state.project,
-        highlights: state.ui.highlightedCharacters,
-        dimOthers: state.ui.dimUnhighlighted,
-        linksByScriptId: linksByScriptId,
-        activeIndex: cursorIdx
-      });
-    }).join('');
+    const html = StageCraft.Fountain.renderElementsHtml(parsed.elements, {
+      project: state.project,
+      highlights: state.ui.highlightedCharacters,
+      dimOthers: state.ui.dimUnhighlighted,
+      linksByScriptId: linksByScriptId,
+      activeIndex: cursorIdx
+    });
 
     const prevScrollTop = pane.scrollTop;
     pane.innerHTML = '<div class="fountain-paper director-paper">' + html + '</div>';

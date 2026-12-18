@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>StageCraft — Theater Rehearsal Planner</title>
   <meta name="description" content="Offline-first theater rehearsal planner for blocking, cues, script readings, and rehearsal notes.">
   <meta name="theme-color" content="#11161f">
@@ -15,6 +15,7 @@
   <script defer src="src/zip.js"></script>
   <script defer src="src/storage.js"></script>
   <script defer src="src/gdrive.js"></script>
+  <script defer src="src/nuudle.js"></script>
   <script defer src="src/state.js"></script>
   <script defer src="src/stage.js"></script>
   <script defer src="src/animator.js"></script>
@@ -42,7 +43,7 @@
           <button type="button" class="nav-tab nav-primary-tab active" data-tab="blocking">Blocking</button>
           <button type="button" class="nav-tab nav-primary-tab" data-tab="script">Script</button>
           <button type="button" class="nav-tab nav-secondary-tab" data-tab="director">Director View</button>
-          <button type="button" class="nav-tab nav-secondary-tab" data-tab="reading">Reading Rehearsals</button>
+          <button type="button" class="nav-tab nav-secondary-tab" data-tab="reading">Rehearsals</button>
           <button type="button" class="nav-tab nav-secondary-tab" data-tab="notepad">Notepad</button>
           <div class="nav-more-wrap">
             <button type="button" id="btn-nav-more" class="nav-tab nav-more-btn" aria-haspopup="true" aria-expanded="false">
@@ -50,7 +51,7 @@
             </button>
             <div id="nav-more-menu" class="dropdown-menu nav-more-menu hidden" role="menu">
               <button type="button" class="dropdown-item nav-more-item" data-tab="director" role="menuitem">Director View</button>
-              <button type="button" class="dropdown-item nav-more-item" data-tab="reading" role="menuitem">Reading Rehearsals</button>
+              <button type="button" class="dropdown-item nav-more-item" data-tab="reading" role="menuitem">Rehearsals</button>
               <button type="button" class="dropdown-item nav-more-item" data-tab="notepad" role="menuitem">Notepad</button>
             </div>
           </div>
@@ -108,7 +109,7 @@
       <section id="view-blocking" class="view-panel active" aria-label="Blocking Planner"></section>
       <section id="view-script" class="view-panel" aria-label="Script Reader"></section>
       <section id="view-director" class="view-panel" aria-label="Director View"></section>
-      <section id="view-reading" class="view-panel" aria-label="Reading Rehearsal Planner"></section>
+      <section id="view-reading" class="view-panel" aria-label="Rehearsal Planner"></section>
       <section id="view-notepad" class="view-panel" aria-label="Rehearsal Notepad"></section>
     </main>
 
@@ -182,9 +183,13 @@
           <input type="text" id="scn-title" placeholder="e.g., Act I, Scene 2 — The Conservatory" required>
         </label>
         <label class="field">
-          <span>Estimated Reading Duration (minutes)</span>
+          <span>Base / Table Read Duration (minutes)</span>
           <input type="number" id="scn-duration" min="5" max="180" step="5" value="20">
         </label>
+        <div class="field">
+          <span>Per-Stage Duration Overrides (minutes, optional)</span>
+          <div id="scn-stage-durations" class="scn-stage-durations-grid"></div>
+        </div>
         <label class="field">
           <span>Scene Summary / Setting</span>
           <textarea id="scn-summary" rows="2" placeholder="Optional brief summary..."></textarea>
@@ -252,6 +257,78 @@
         <button type="button" class="btn btn-danger" id="confirm-ok">Confirm</button>
       </div>
     </div>
+  </dialog>
+
+  <!-- Nuudle Poll CSV Import Dialog -->
+  <dialog id="dialog-nuudle-import" class="app-dialog app-dialog-lg" aria-labelledby="dialog-nuudle-title">
+    <div class="dialog-card">
+      <div class="dialog-header">
+        <h2 id="dialog-nuudle-title">Import Nuudle Poll CSV</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog aria-label="Close">&times;</button>
+      </div>
+      <div class="dialog-body">
+        <div id="nuudle-dropzone" class="nuudle-dropzone">
+          <input type="file" id="nuudle-file-input" accept=".csv,text/csv" multiple class="sr-only">
+          <p class="nuudle-dropzone-title">Drop one or more Nuudle CSV exports here, or</p>
+          <button type="button" id="nuudle-browse-btn" class="btn btn-secondary btn-sm">Choose CSV File(s)…</button>
+          <p class="muted small">Upload multiple quarterly polls (e.g. Q1 &amp; Q2) at once, or import additional batches later.</p>
+        </div>
+
+        <div id="nuudle-files-list" class="nuudle-files-list hidden"></div>
+        <div id="nuudle-feedback" class="nuudle-feedback hidden" role="status"></div>
+        <div id="nuudle-summary" class="nuudle-summary hidden"></div>
+
+        <div id="nuudle-mapping-section" class="sci-section hidden">
+          <div class="sci-section-head">
+            <div>
+              <strong>Match CSV Names to StageCraft Actors</strong>
+              <p class="muted small">Match each poll respondent to an existing actor, create a new actor, or skip.</p>
+            </div>
+          </div>
+          <div id="nuudle-dup-warning" class="nuudle-warning-box hidden" role="status"></div>
+          <div id="nuudle-mapping-list" class="nuudle-mapping-list"></div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
+        <button type="button" class="btn btn-primary" id="nuudle-confirm-btn" disabled>Import Availability</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Auto-Suggest Rehearsal Schedule Dialog -->
+  <dialog id="dialog-auto-suggest" class="app-dialog" aria-labelledby="dialog-autosuggest-title">
+    <form method="dialog" id="form-auto-suggest" class="dialog-card">
+      <div class="dialog-header">
+        <h2 id="dialog-autosuggest-title">Auto-Suggest Rehearsal Schedule</h2>
+        <button type="button" class="btn btn-ghost btn-icon-only dialog-close" data-close-dialog aria-label="Close">&times;</button>
+      </div>
+      <div class="dialog-body">
+        <label class="field">
+          <span>Rehearsal Stage</span>
+          <select id="as-stage"></select>
+        </label>
+        <div class="form-row-2">
+          <label class="field">
+            <span>Earliest Start Date</span>
+            <input type="date" id="as-earliest-date">
+          </label>
+          <label class="field">
+            <span>Latest Date</span>
+            <input type="date" id="as-latest-date">
+          </label>
+        </div>
+        <div class="as-range-row">
+          <span id="as-range-hint" class="muted small"></span>
+          <button type="button" class="btn btn-xs btn-ghost" id="as-reset-range-btn">Use Full Range</button>
+        </div>
+        <div id="as-preview" class="as-preview-box" role="status"></div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-ghost" data-close-dialog>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="as-confirm-btn">Auto-Suggest Schedule</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- Script Cue Picker Dialog -->
@@ -329,6 +406,10 @@
         <label class="field checkbox-field mt-2">
           <input type="checkbox" id="shl-dim-chk">
           <span>Dim other lines</span>
+        </label>
+        <label class="field checkbox-field mt-1">
+          <input type="checkbox" id="shl-hide-chk">
+          <span>Hide highlighted lines (learn mode &mdash; reveal after stepping past)</span>
         </label>
       </div>
       <div class="dialog-footer">

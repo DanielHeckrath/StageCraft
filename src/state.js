@@ -29,6 +29,8 @@
     toastFn: null,
     highlightedCharacters: {},
     dimUnhighlighted: false,
+    hideHighlightedLines: false,
+    scriptCursorIndex: 0,
     directorCursorIndex: 0,
     directorStepMode: 'all'
   };
@@ -144,6 +146,77 @@
     ui.activeBeatIndex = StageCraft.clamp(ui.activeBeatIndex, 0, scene.beats.length - 1);
   }
 
+  function sortReadingSessionsInPlace() {
+    if (!project || !Array.isArray(project.readingSessions) || project.readingSessions.length <= 1) return;
+    const dateById = {};
+    (project.availabilityDates || []).forEach(function (dt) {
+      dateById[dt.id] = dt;
+    });
+    const origIndex = {};
+    project.readingSessions.forEach(function (ses, idx) {
+      origIndex[ses.id] = idx;
+    });
+    const cmpDates = StageCraft.Nuudle
+      ? StageCraft.Nuudle.compareDates
+      : function (a, b) {
+          return (String(a.date || '') + String(a.time || '')).localeCompare(String(b.date || '') + String(b.time || ''));
+        };
+
+    project.readingSessions.sort(function (a, b) {
+      const dtA = dateById[a.dateId];
+      const dtB = dateById[b.dateId];
+      if (dtA && dtB) {
+        const dCmp = cmpDates(dtA, dtB);
+        if (dCmp !== 0) return dCmp;
+      } else if (dtA && !dtB) {
+        return -1;
+      } else if (!dtA && dtB) {
+        return 1;
+      }
+      const titleCmp = String(a.title || '').localeCompare(String(b.title || ''));
+      if (titleCmp !== 0) return titleCmp;
+      return (origIndex[a.id] || 0) - (origIndex[b.id] || 0);
+    });
+  }
+
+  function ensureRehearsalPlan() {
+    if (!project) return null;
+    const def = StageCraft.createDefaultRehearsalPlan();
+    if (!project.rehearsalPlan || typeof project.rehearsalPlan !== 'object') {
+      project.rehearsalPlan = def;
+    } else {
+      const rp = project.rehearsalPlan;
+      const nextDefaults = {};
+      const nextMults = {};
+      StageCraft.REHEARSAL_TYPES.forEach(function (t) {
+        const raw = rp.defaultTargets && rp.defaultTargets[t.id];
+        nextDefaults[t.id] = raw != null && !isNaN(Number(raw))
+          ? StageCraft.clamp(Math.round(Number(raw)), 0, 20)
+          : t.defaultTarget;
+        const rawMult = rp.defaultDurationMultipliers && rp.defaultDurationMultipliers[t.id];
+        nextMults[t.id] = rawMult != null && !isNaN(Number(rawMult)) && Number(rawMult) > 0
+          ? StageCraft.round2(StageCraft.clamp(Number(rawMult), 0.25, 10))
+          : t.defaultDurationMultiplier;
+      });
+      rp.defaultTargets = nextDefaults;
+      rp.defaultDurationMultipliers = nextMults;
+      rp.sceneTargets = rp.sceneTargets && typeof rp.sceneTargets === 'object' ? rp.sceneTargets : {};
+      rp.sceneDurations = rp.sceneDurations && typeof rp.sceneDurations === 'object' ? rp.sceneDurations : {};
+      rp.sceneProgress = rp.sceneProgress && typeof rp.sceneProgress === 'object' ? rp.sceneProgress : {};
+    }
+    project.readingSessions = Array.isArray(project.readingSessions) ? project.readingSessions : [];
+    project.readingSessions.forEach(function (ses) {
+      ses.type = StageCraft.getRehearsalType(ses.type).id;
+      ses.sceneIds = Array.isArray(ses.sceneIds) ? ses.sceneIds : [];
+      ses.completedSceneIds = Array.isArray(ses.completedSceneIds)
+        ? ses.completedSceneIds.filter(function (sid) {
+            return ses.sceneIds.indexOf(sid) !== -1;
+          })
+        : [];
+    });
+    return project.rehearsalPlan;
+  }
+
   const Store = {
     subscribe: function (fn) {
       listeners.push(fn);
@@ -195,7 +268,9 @@
       ui.selected = null;
       ui.activeBeatIndex = 0;
       ui.directorCursorIndex = 0;
+      ui.scriptCursorIndex = 0;
       ui.highlightedCharacters = {};
+      ui.hideHighlightedLines = false;
       ui.activeSceneId = project.scenes && project.scenes[0] ? project.scenes[0].id : null;
       if (opts && opts.readOnlySceneId) {
         const match = project.scenes.find(function (s) {
@@ -209,6 +284,8 @@
         }
       }
       ensureValidSceneAndBeat();
+      ensureRehearsalPlan();
+      sortReadingSessionsInPlace();
       if (opts && opts.save) {
         markDirty('init');
       } else {
@@ -281,6 +358,8 @@
       ui.activeBeatIndex = prev.activeBeatIndex;
       ui.selected = null;
       ensureValidSceneAndBeat();
+      ensureRehearsalPlan();
+      sortReadingSessionsInPlace();
       markDirty('undo');
     },
 
@@ -299,6 +378,8 @@
       ui.activeBeatIndex = next.activeBeatIndex;
       ui.selected = null;
       ensureValidSceneAndBeat();
+      ensureRehearsalPlan();
+      sortReadingSessionsInPlace();
       markDirty('redo');
     },
 
@@ -333,6 +414,8 @@
       ui.selected = null;
       ui.quickNotesOpen = false;
       ensureValidSceneAndBeat();
+      ensureRehearsalPlan();
+      sortReadingSessionsInPlace();
       emit('readonly');
     },
 
@@ -401,6 +484,8 @@
       ui.activeBeatIndex = 0;
       ui.selected = null;
       ensureValidSceneAndBeat();
+      ensureRehearsalPlan();
+      sortReadingSessionsInPlace();
       emit('scene-change');
     },
 
@@ -419,8 +504,9 @@
     },
 
     saveSceneDetails: function (data) {
-      if (isWriteBlocked()) return;
+      if (isWriteBlocked()) return null;
       pushUndo();
+      let savedId = data.id || null;
       if (data.id) {
         const existing = project.scenes.find(function (s) {
           return s.id === data.id;
@@ -430,6 +516,7 @@
           existing.durationMin = Number(data.durationMin) || 20;
           existing.summary = data.summary || '';
           existing.characterIds = data.characterIds || [];
+          savedId = existing.id;
         }
       } else {
         const newId = StageCraft.uid('scn');
@@ -456,8 +543,10 @@
         project.scenes.push(newScene);
         ui.activeSceneId = newId;
         ui.activeBeatIndex = 0;
+        savedId = newId;
       }
       markDirty('scene-save');
+      return savedId;
     },
 
     deleteScene: function (sceneId) {
@@ -470,8 +559,18 @@
         ses.sceneIds = (ses.sceneIds || []).filter(function (id) {
           return id !== sceneId;
         });
+        ses.completedSceneIds = (ses.completedSceneIds || []).filter(function (id) {
+          return id !== sceneId;
+        });
       });
+      if (project.rehearsalPlan) {
+        if (project.rehearsalPlan.sceneTargets) delete project.rehearsalPlan.sceneTargets[sceneId];
+        if (project.rehearsalPlan.sceneDurations) delete project.rehearsalPlan.sceneDurations[sceneId];
+        if (project.rehearsalPlan.sceneProgress) delete project.rehearsalPlan.sceneProgress[sceneId];
+      }
       ensureValidSceneAndBeat();
+      ensureRehearsalPlan();
+      sortReadingSessionsInPlace();
       markDirty('scene-delete');
     },
 
@@ -926,9 +1025,13 @@
         time: time || '18:30',
         label: (label || '').trim()
       });
-      project.availabilityDates.sort(function (a, b) {
-        return (a.date + a.time).localeCompare(b.date + b.time);
-      });
+      project.availabilityDates.sort(
+        StageCraft.Nuudle
+          ? StageCraft.Nuudle.compareDates
+          : function (a, b) {
+              return (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''));
+            }
+      );
       markDirty('avail-date-add');
     },
 
@@ -948,12 +1051,169 @@
 
     cycleAvailability: function (actorId, dateId) {
       if (isWriteBlocked()) return;
-      const order = ['available', 'maybe', 'unavailable'];
+      const order = ['available', 'maybe', 'unavailable', 'unknown'];
       project.availability[actorId] = project.availability[actorId] || {};
       const curr = project.availability[actorId][dateId] || 'available';
-      const next = order[(order.indexOf(curr) + 1) % order.length];
+      const idx = order.indexOf(curr);
+      const next = idx === -1 ? 'available' : order[(idx + 1) % order.length];
       project.availability[actorId][dateId] = next;
       markDirty('avail-toggle');
+    },
+
+    importNuudleAvailability: function (payload) {
+      if (isWriteBlocked() || !payload) return null;
+      const dates = Array.isArray(payload.dates) ? payload.dates : [];
+      const mappings = Array.isArray(payload.mappings) ? payload.mappings : [];
+      if (!dates.length) return null;
+
+      project.actors = project.actors || [];
+      project.availabilityDates = project.availabilityDates || [];
+      project.availability = project.availability || {};
+
+      const existingActorIds = project.actors.map(function (a) { return a.id; });
+      const existingDateIds = project.availabilityDates.map(function (d) { return d.id; });
+
+      const slotKeyFn = StageCraft.Nuudle
+        ? StageCraft.Nuudle.dateSlotKey
+        : function (d, t) { return String(d || '').trim() + '|' + String(t || '').trim().toLowerCase(); };
+
+      const existingBySlot = {};
+      project.availabilityDates.forEach(function (dt) {
+        const k = slotKeyFn(dt.date, dt.time);
+        if (!existingBySlot[k]) existingBySlot[k] = dt;
+      });
+
+      const dateIdByKey = {};
+      const newlyAddedDateIds = [];
+      let addedDates = 0;
+      let updatedDates = 0;
+
+      dates.forEach(function (d) {
+        const key = d.key || slotKeyFn(d.date, d.time);
+        if (existingBySlot[key]) {
+          dateIdByKey[key] = existingBySlot[key].id;
+          updatedDates++;
+        } else {
+          const newId = StageCraft.uid('dt');
+          const newDt = {
+            id: newId,
+            date: d.date,
+            time: d.time || '',
+            label: (d.label || '').trim()
+          };
+          project.availabilityDates.push(newDt);
+          existingBySlot[key] = newDt;
+          dateIdByKey[key] = newId;
+          newlyAddedDateIds.push(newId);
+          addedDates++;
+        }
+      });
+
+      project.availabilityDates.sort(
+        StageCraft.Nuudle
+          ? StageCraft.Nuudle.compareDates
+          : function (a, b) {
+              return (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''));
+            }
+      );
+
+      const newlyCreatedActorIds = [];
+      const matchedActorSet = {};
+      let createdActors = 0;
+      let matchedActors = 0;
+      let skippedRows = 0;
+      let updatedCells = 0;
+
+      function ensureAlias(actor, aliasName) {
+        const trimmedAlias = String(aliasName || '').trim();
+        if (!trimmedAlias) return;
+        if (String(actor.name || '').trim().toLowerCase() === trimmedAlias.toLowerCase()) return;
+        actor.aliases = Array.isArray(actor.aliases) ? actor.aliases : [];
+        const hasAlias = actor.aliases.some(function (al) {
+          return String(al || '').trim().toLowerCase() === trimmedAlias.toLowerCase();
+        });
+        if (!hasAlias) actor.aliases.push(trimmedAlias);
+      }
+
+      mappings.forEach(function (m) {
+        if (!m || m.action === 'skip') {
+          skippedRows++;
+          return;
+        }
+
+        let targetActor = null;
+        if (m.action === 'match') {
+          targetActor = project.actors.find(function (a) { return a.id === m.actorId; });
+          if (!targetActor) {
+            skippedRows++;
+            return;
+          }
+          ensureAlias(targetActor, m.csvName);
+          if (!matchedActorSet[targetActor.id]) {
+            matchedActorSet[targetActor.id] = true;
+            matchedActors++;
+          }
+        } else if (m.action === 'create') {
+          const name = String(m.newActorName || m.csvName || '').trim();
+          if (!name) {
+            skippedRows++;
+            return;
+          }
+          targetActor = {
+            id: StageCraft.uid('act'),
+            name: name
+          };
+          ensureAlias(targetActor, m.csvName);
+          project.actors.push(targetActor);
+          newlyCreatedActorIds.push(targetActor.id);
+          matchedActorSet[targetActor.id] = true;
+          createdActors++;
+        } else {
+          skippedRows++;
+          return;
+        }
+
+        project.availability[targetActor.id] = project.availability[targetActor.id] || {};
+        const answers = m.answers || {};
+        dates.forEach(function (d) {
+          const key = d.key || slotKeyFn(d.date, d.time);
+          const dateId = dateIdByKey[key];
+          if (!dateId) return;
+          const status = Object.prototype.hasOwnProperty.call(answers, key) ? answers[key] : 'unknown';
+          project.availability[targetActor.id][dateId] = status;
+          updatedCells++;
+        });
+      });
+
+      // Fill cross-batch gaps with 'unknown' rather than defaulting to 'available'
+      newlyCreatedActorIds.forEach(function (aid) {
+        project.availability[aid] = project.availability[aid] || {};
+        existingDateIds.forEach(function (did) {
+          if (project.availability[aid][did] == null) {
+            project.availability[aid][did] = 'unknown';
+          }
+        });
+      });
+
+      existingActorIds.forEach(function (aid) {
+        if (matchedActorSet[aid]) return;
+        project.availability[aid] = project.availability[aid] || {};
+        newlyAddedDateIds.forEach(function (did) {
+          if (project.availability[aid][did] == null) {
+            project.availability[aid][did] = 'unknown';
+          }
+        });
+      });
+
+      markDirty('nuudle-import');
+      return {
+        addedDates: addedDates,
+        updatedDates: updatedDates,
+        createdActors: createdActors,
+        matchedActors: matchedActors,
+        skippedRows: skippedRows,
+        updatedCells: updatedCells
+      };
     },
 
     toggleSceneCharacter: function (sceneId, charId) {
@@ -969,25 +1229,274 @@
       markDirty('scene-chars');
     },
 
-    // --- Reading Sessions ---
-    addReadingSession: function (dateId, title, sceneIds) {
+    // --- Rehearsal Sessions, Stage Targets & Progress ---
+    getRehearsalTarget: function (sceneId, stageId) {
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const perScene = plan && plan.sceneTargets && plan.sceneTargets[sceneId];
+      if (perScene && perScene[validStage] != null && !isNaN(Number(perScene[validStage]))) {
+        return StageCraft.clamp(Math.round(Number(perScene[validStage])), 0, 20);
+      }
+      return plan ? (plan.defaultTargets[validStage] || 0) : StageCraft.getRehearsalType(validStage).defaultTarget;
+    },
+
+    hasCustomSceneTarget: function (sceneId, stageId) {
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const perScene = plan && plan.sceneTargets && plan.sceneTargets[sceneId];
+      return !!(perScene && perScene[validStage] != null);
+    },
+
+    hasAnyCustomSceneTargets: function () {
+      const plan = ensureRehearsalPlan();
+      const tMap = (plan && plan.sceneTargets) || {};
+      const dMap = (plan && plan.sceneDurations) || {};
+      const hasTargets = Object.keys(tMap).some(function (sid) {
+        return tMap[sid] && Object.keys(tMap[sid]).length > 0;
+      });
+      if (hasTargets) return true;
+      return Object.keys(dMap).some(function (sid) {
+        return dMap[sid] && Object.keys(dMap[sid]).length > 0;
+      });
+    },
+
+    getDefaultStageDuration: function (sceneId, stageId) {
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const scene = (project.scenes || []).find(function (s) {
+        return s.id === sceneId;
+      });
+      const baseMin = Math.max(5, Number(scene && scene.durationMin) || 20);
+      const mult =
+        plan && plan.defaultDurationMultipliers && plan.defaultDurationMultipliers[validStage] != null
+          ? Number(plan.defaultDurationMultipliers[validStage])
+          : StageCraft.getRehearsalType(validStage).defaultDurationMultiplier;
+      return Math.max(5, Math.round((baseMin * mult) / 5) * 5);
+    },
+
+    getSceneStageDuration: function (sceneId, stageId) {
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const perScene = plan && plan.sceneDurations && plan.sceneDurations[sceneId];
+      if (perScene && perScene[validStage] != null && !isNaN(Number(perScene[validStage]))) {
+        return StageCraft.clamp(Math.round(Number(perScene[validStage])), 5, 480);
+      }
+      return Store.getDefaultStageDuration(sceneId, validStage);
+    },
+
+    hasCustomSceneDuration: function (sceneId, stageId) {
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const perScene = plan && plan.sceneDurations && plan.sceneDurations[sceneId];
+      return !!(perScene && perScene[validStage] != null);
+    },
+
+    setDefaultDurationMultiplier: function (stageId, mult) {
       if (isWriteBlocked()) return;
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const raw = Number(mult);
+      const val = !isNaN(raw) && raw > 0
+        ? StageCraft.round2(StageCraft.clamp(raw, 0.25, 10))
+        : StageCraft.getRehearsalType(validStage).defaultDurationMultiplier;
+      plan.defaultDurationMultipliers[validStage] = val;
+      markDirty('rehearsal-durations');
+    },
+
+    setSceneStageDuration: function (sceneId, stageId, minutes) {
+      if (isWriteBlocked()) return;
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const defaultMin = Store.getDefaultStageDuration(sceneId, validStage);
+      if (minutes === null || minutes === undefined || String(minutes).trim() === '') {
+        if (plan.sceneDurations[sceneId]) {
+          delete plan.sceneDurations[sceneId][validStage];
+          if (Object.keys(plan.sceneDurations[sceneId]).length === 0) {
+            delete plan.sceneDurations[sceneId];
+          }
+        }
+      } else {
+        const val = StageCraft.clamp(Math.round(Number(minutes) || defaultMin), 5, 480);
+        if (val === defaultMin) {
+          if (plan.sceneDurations[sceneId]) {
+            delete plan.sceneDurations[sceneId][validStage];
+            if (Object.keys(plan.sceneDurations[sceneId]).length === 0) {
+              delete plan.sceneDurations[sceneId];
+            }
+          }
+        } else {
+          plan.sceneDurations[sceneId] = plan.sceneDurations[sceneId] || {};
+          plan.sceneDurations[sceneId][validStage] = val;
+        }
+      }
+      markDirty('rehearsal-durations');
+    },
+
+    getSceneStageStats: function (sceneId, stageId) {
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const target = Store.getRehearsalTarget(sceneId, validStage);
+      let completedFromSessions = 0;
+      let planned = 0;
+      (project.readingSessions || []).forEach(function (ses) {
+        if (StageCraft.getRehearsalType(ses.type).id !== validStage) return;
+        const inSession = (ses.sceneIds || []).indexOf(sceneId) !== -1;
+        if (!inSession) return;
+        const isDone = (ses.completedSceneIds || []).indexOf(sceneId) !== -1;
+        if (isDone) completedFromSessions++;
+        else planned++;
+      });
+      const manualDone = Math.max(
+        0,
+        Math.round(Number((plan && plan.sceneProgress && plan.sceneProgress[sceneId] && plan.sceneProgress[sceneId][validStage]) || 0))
+      );
+      const done = completedFromSessions + manualDone;
+      const remaining = Math.max(0, target - done - planned);
+      return {
+        target: target,
+        completedFromSessions: completedFromSessions,
+        manualDone: manualDone,
+        done: done,
+        planned: planned,
+        remaining: remaining
+      };
+    },
+
+    setDefaultRehearsalTarget: function (stageId, count) {
+      if (isWriteBlocked()) return;
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const val = StageCraft.clamp(Math.round(Number(count) || 0), 0, 20);
+      plan.defaultTargets[validStage] = val;
+      markDirty('rehearsal-targets');
+    },
+
+    setSceneRehearsalTarget: function (sceneId, stageId, count) {
+      if (isWriteBlocked()) return;
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const defaultVal = plan.defaultTargets[validStage] || 0;
+      if (count === null || count === undefined || String(count).trim() === '') {
+        if (plan.sceneTargets[sceneId]) {
+          delete plan.sceneTargets[sceneId][validStage];
+          if (Object.keys(plan.sceneTargets[sceneId]).length === 0) {
+            delete plan.sceneTargets[sceneId];
+          }
+        }
+      } else {
+        const val = StageCraft.clamp(Math.round(Number(count) || 0), 0, 20);
+        if (val === defaultVal) {
+          if (plan.sceneTargets[sceneId]) {
+            delete plan.sceneTargets[sceneId][validStage];
+            if (Object.keys(plan.sceneTargets[sceneId]).length === 0) {
+              delete plan.sceneTargets[sceneId];
+            }
+          }
+        } else {
+          plan.sceneTargets[sceneId] = plan.sceneTargets[sceneId] || {};
+          plan.sceneTargets[sceneId][validStage] = val;
+        }
+      }
+      markDirty('rehearsal-targets');
+    },
+
+    resetSceneTargetOverrides: function () {
+      if (isWriteBlocked()) return;
+      const plan = ensureRehearsalPlan();
+      plan.sceneTargets = {};
+      plan.sceneDurations = {};
+      markDirty('rehearsal-targets');
+    },
+
+    adjustSceneStageProgress: function (sceneId, stageId, delta) {
+      if (isWriteBlocked()) return;
+      const plan = ensureRehearsalPlan();
+      const validStage = StageCraft.getRehearsalType(stageId).id;
+      const d = Math.round(Number(delta) || 0);
+      if (!d) return;
+
+      plan.sceneProgress[sceneId] = plan.sceneProgress[sceneId] || {};
+      const currManual = Math.max(0, Math.round(Number(plan.sceneProgress[sceneId][validStage] || 0)));
+
+      if (d > 0) {
+        plan.sceneProgress[sceneId][validStage] = currManual + d;
+      } else {
+        let toRemove = Math.abs(d);
+        if (currManual > 0) {
+          const takeManual = Math.min(currManual, toRemove);
+          plan.sceneProgress[sceneId][validStage] = currManual - takeManual;
+          toRemove -= takeManual;
+        }
+        if (plan.sceneProgress[sceneId][validStage] === 0) {
+          delete plan.sceneProgress[sceneId][validStage];
+          if (Object.keys(plan.sceneProgress[sceneId]).length === 0) {
+            delete plan.sceneProgress[sceneId];
+          }
+        }
+        // Uncheck completed scenes from latest matching-stage sessions if subtracting beyond manualDone
+        if (toRemove > 0) {
+          sortReadingSessionsInPlace();
+          for (let i = project.readingSessions.length - 1; i >= 0 && toRemove > 0; i--) {
+            const ses = project.readingSessions[i];
+            if (StageCraft.getRehearsalType(ses.type).id !== validStage) continue;
+            const cIdx = (ses.completedSceneIds || []).indexOf(sceneId);
+            if (cIdx !== -1) {
+              ses.completedSceneIds.splice(cIdx, 1);
+              toRemove--;
+            }
+          }
+        }
+      }
+      markDirty('rehearsal-progress');
+    },
+
+    toggleSessionSceneCompleted: function (sessionId, sceneId) {
+      if (isWriteBlocked()) return;
+      ensureRehearsalPlan();
+      const ses = project.readingSessions.find(function (s) {
+        return s.id === sessionId;
+      });
+      if (!ses || (ses.sceneIds || []).indexOf(sceneId) === -1) return;
+      ses.completedSceneIds = Array.isArray(ses.completedSceneIds) ? ses.completedSceneIds : [];
+      const idx = ses.completedSceneIds.indexOf(sceneId);
+      if (idx === -1) ses.completedSceneIds.push(sceneId);
+      else ses.completedSceneIds.splice(idx, 1);
+      markDirty('rehearsal-progress');
+    },
+
+    addReadingSession: function (dateId, title, sceneIds, type) {
+      if (isWriteBlocked()) return;
+      ensureRehearsalPlan();
+      const validType = StageCraft.getRehearsalType(type).id;
+      const defaultTitle = StageCraft.getRehearsalType(validType).label;
       project.readingSessions.push({
         id: StageCraft.uid('ses'),
         dateId: dateId,
-        title: (title || 'Script Reading Session').trim(),
-        sceneIds: sceneIds || []
+        type: validType,
+        title: (title || '').trim() || defaultTitle,
+        sceneIds: Array.isArray(sceneIds) ? sceneIds.slice() : [],
+        completedSceneIds: []
       });
+      sortReadingSessionsInPlace();
       markDirty('session-add');
     },
 
     updateReadingSession: function (sessionId, patch) {
       if (isWriteBlocked()) return;
+      ensureRehearsalPlan();
       const ses = project.readingSessions.find(function (s) {
         return s.id === sessionId;
       });
       if (!ses) return;
       Object.assign(ses, patch);
+      ses.type = StageCraft.getRehearsalType(ses.type).id;
+      ses.sceneIds = Array.isArray(ses.sceneIds) ? ses.sceneIds : [];
+      ses.completedSceneIds = Array.isArray(ses.completedSceneIds)
+        ? ses.completedSceneIds.filter(function (sid) {
+            return ses.sceneIds.indexOf(sid) !== -1;
+          })
+        : [];
+      sortReadingSessionsInPlace();
       markDirty('session-update');
     },
 
@@ -1003,12 +1512,13 @@
       const scene = project.scenes.find(function (s) {
         return s.id === sceneId;
       });
-      if (!scene) return { status: 'ready', pct: 100, missing: [], maybe: [] };
+      if (!scene) return { status: 'ready', pct: 100, missing: [], maybe: [], unknown: [] };
       const reqChars = scene.characterIds || [];
-      if (reqChars.length === 0) return { status: 'ready', pct: 100, missing: [], maybe: [] };
+      if (reqChars.length === 0) return { status: 'ready', pct: 100, missing: [], maybe: [], unknown: [] };
 
       const missing = [];
       const maybe = [];
+      const unknown = [];
       let availableCount = 0;
 
       reqChars.forEach(function (cid) {
@@ -1027,6 +1537,8 @@
           availableCount++;
         } else if (actorAvail === 'maybe') {
           maybe.push(ch.name + ' (' + (actor ? actor.name : '') + ')');
+        } else if (actorAvail === 'unknown') {
+          unknown.push(ch.name + ' (' + (actor ? actor.name : '') + ')');
         } else {
           missing.push(ch.name + ' (' + (actor ? actor.name : '') + ')');
         }
@@ -1036,92 +1548,377 @@
       let status = 'ready';
       if (missing.length > 0) status = 'conflict';
       else if (maybe.length > 0) status = 'maybe';
+      else if (unknown.length > 0) status = 'unknown';
 
-      return { status: status, pct: pct, missing: missing, maybe: maybe };
+      return { status: status, pct: pct, missing: missing, maybe: maybe, unknown: unknown };
     },
 
-    autoSuggestReadingSchedule: function () {
-      if (isWriteBlocked()) return 0;
-      if (!project.availabilityDates.length || !project.scenes.length) return 0;
+    autoSuggestReadingSchedule: function (optionsOrStage) {
+      if (isWriteBlocked()) return { assigned: 0, unplaced: 0 };
+      if (!project.availabilityDates.length || !project.scenes.length) return { assigned: 0, unplaced: 0 };
+      ensureRehearsalPlan();
 
-      const scheduledScenes = {};
-      project.readingSessions.forEach(function (ses) {
-        (ses.sceneIds || []).forEach(function (sid) {
-          scheduledScenes[sid] = true;
+      const opts = typeof optionsOrStage === 'object' && optionsOrStage !== null
+        ? optionsOrStage
+        : { stage: optionsOrStage };
+      const stageFilter = opts.stage || 'all';
+      const earliestDate = String(opts.earliestDate || '').trim();
+      const latestDate = String(opts.latestDate || '').trim();
+      if (earliestDate && latestDate && earliestDate > latestDate) {
+        return { assigned: 0, unplaced: 0 };
+      }
+
+      const stagesToRun = stageFilter && stageFilter !== 'all'
+        ? [StageCraft.getRehearsalType(stageFilter)]
+        : StageCraft.REHEARSAL_TYPES.slice();
+
+      const sceneOrderMap = {};
+      const sceneById = {};
+      project.scenes.forEach(function (s, idx) {
+        sceneOrderMap[s.id] = idx;
+        sceneById[s.id] = s;
+      });
+
+      const charById = {};
+      (project.characters || []).forEach(function (c) {
+        charById[c.id] = c;
+      });
+
+      function getSceneActorIds(scene) {
+        const set = {};
+        (scene.characterIds || []).forEach(function (cid) {
+          const ch = charById[cid];
+          if (ch && ch.actorId) set[ch.actorId] = true;
         });
-      });
+        return Object.keys(set);
+      }
 
-      const unscheduled = project.scenes.filter(function (s) {
-        return !scheduledScenes[s.id];
-      });
-      if (unscheduled.length === 0) return 0;
+      const sortedDates = project.availabilityDates.slice().sort(
+        StageCraft.Nuudle
+          ? StageCraft.Nuudle.compareDates
+          : function (a, b) {
+              return (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''));
+            }
+      );
 
-      // Track minutes already booked per dateId
+      const dateIdxById = {};
+      const capacityByDate = {};
       const loadByDate = {};
-      project.availabilityDates.forEach(function (d) {
+      const actorsByDate = {};
+      const sessionTypeByDate = {};
+      const scenesOnDate = {};
+      const inRangeByIdx = [];
+      const inRangePrefix = [0];
+
+      sortedDates.forEach(function (d, idx) {
+        dateIdxById[d.id] = idx;
+        capacityByDate[d.id] = StageCraft.Nuudle
+          ? StageCraft.Nuudle.getSlotDurationMin(d.time, 120)
+          : 120;
         loadByDate[d.id] = 0;
+        actorsByDate[d.id] = {};
+        sessionTypeByDate[d.id] = null;
+        scenesOnDate[d.id] = {};
+        const inRange = (!earliestDate || String(d.date || '') >= earliestDate) &&
+                        (!latestDate || String(d.date || '') <= latestDate);
+        inRangeByIdx.push(inRange);
+        inRangePrefix.push(inRangePrefix[idx] + (inRange ? 1 : 0));
       });
+
+      function countInRange(fromIdx, toIdx) {
+        if (fromIdx > toIdx) return 0;
+        return inRangePrefix[toIdx + 1] - inRangePrefix[fromIdx];
+      }
+
+      // Seed date state and per-scene stage date positions from existing sessions
+      const sceneDatesByRank = {};
+      project.scenes.forEach(function (s) {
+        sceneDatesByRank[s.id] = [];
+      });
+
       project.readingSessions.forEach(function (ses) {
-        const mins = (ses.sceneIds || []).reduce(function (acc, sid) {
-          const sc = project.scenes.find(function (x) {
-            return x.id === sid;
-          });
-          return acc + (sc ? Number(sc.durationMin) || 20 : 20);
-        }, 0);
-        loadByDate[ses.dateId] = (loadByDate[ses.dateId] || 0) + mins;
+        if (!Object.prototype.hasOwnProperty.call(loadByDate, ses.dateId)) return;
+        const sesType = StageCraft.getRehearsalType(ses.type).id;
+        const sesRank = StageCraft.getRehearsalTypeRank(sesType);
+        const dIdx = dateIdxById[ses.dateId];
+        if (!sessionTypeByDate[ses.dateId]) sessionTypeByDate[ses.dateId] = sesType;
+        let mins = 0;
+        (ses.sceneIds || []).forEach(function (sid) {
+          const sc = sceneById[sid];
+          mins += sc ? Store.getSceneStageDuration(sc.id, sesType) : 20;
+          scenesOnDate[ses.dateId][sid] = true;
+          if (dIdx != null && sceneDatesByRank[sid]) {
+            sceneDatesByRank[sid].push({ rank: sesRank, dtIdx: dIdx });
+          }
+          if (sc) {
+            getSceneActorIds(sc).forEach(function (aid) {
+              actorsByDate[ses.dateId][aid] = true;
+            });
+          }
+        });
+        loadByDate[ses.dateId] += mins;
+      });
+
+      function getSceneWindow(sceneId, currentRank, globalDressMin) {
+        let minIdx = 0;
+        let maxIdx = sortedDates.length - 1;
+        const entries = sceneDatesByRank[sceneId] || [];
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i];
+          if (e.rank <= currentRank) {
+            if (e.dtIdx + 1 > minIdx) minIdx = e.dtIdx + 1;
+          } else {
+            if (e.dtIdx - 1 < maxIdx) maxIdx = e.dtIdx - 1;
+          }
+        }
+        if (currentRank === 3 && globalDressMin > minIdx && globalDressMin <= maxIdx && countInRange(globalDressMin, maxIdx) > 0) {
+          minIdx = globalDressMin;
+        }
+        return { minIdx: minIdx, maxIdx: maxIdx };
+      }
+
+      // Precompute readiness & how many dates each scene is ready on
+      const readinessCache = {};
+      const readyDateCount = {};
+      project.scenes.forEach(function (scene) {
+        readinessCache[scene.id] = {};
+        let readyCount = 0;
+        sortedDates.forEach(function (dt) {
+          const r = Store.getSceneReadiness(scene.id, dt.id);
+          readinessCache[scene.id][dt.id] = r;
+          if (r.status === 'ready') readyCount++;
+        });
+        readyDateCount[scene.id] = readyCount;
+      });
+
+      // Precompute remaining runs per (scene, stageId)
+      const remainingMap = {};
+      project.scenes.forEach(function (scene) {
+        remainingMap[scene.id] = {};
+        StageCraft.REHEARSAL_TYPES.forEach(function (t) {
+          remainingMap[scene.id][t.id] = Store.getSceneStageStats(scene.id, t.id).remaining;
+        });
       });
 
       let assignedCount = 0;
-      const assignmentsByDate = {};
+      let unplacedCount = 0;
+      const assignmentsByKey = {}; // key: dateId + '|' + stageId
 
-      unscheduled.forEach(function (scene) {
-        let bestDate = null;
-        let bestScore = -Infinity;
+      stagesToRun.forEach(function (stageObj, stageLoopIdx) {
+        const stageId = stageObj.id;
+        const currentRank = StageCraft.getRehearsalTypeRank(stageId);
+        let maxRounds = 0;
 
-        project.availabilityDates.forEach(function (dt) {
-          const r = Store.getSceneReadiness(scene.id, dt.id);
-          let score = r.pct;
-          if (r.status === 'ready') score += 200;
-          else if (r.status === 'maybe') score += 80;
-          // Prefer dates with lighter load to balance sessions
-          score -= (loadByDate[dt.id] || 0) * 0.5;
-          if (score > bestScore) {
-            bestScore = score;
-            bestDate = dt;
-          }
+        project.scenes.forEach(function (scene) {
+          const rem = remainingMap[scene.id][stageId] || 0;
+          if (rem > maxRounds) maxRounds = rem;
         });
 
-        if (bestDate) {
-          assignmentsByDate[bestDate.id] = assignmentsByDate[bestDate.id] || [];
-          assignmentsByDate[bestDate.id].push(scene.id);
-          loadByDate[bestDate.id] = (loadByDate[bestDate.id] || 0) + (Number(scene.durationMin) || 20);
-          assignedCount++;
+        if (maxRounds === 0) return;
+
+        // Compute global latest date used by any strictly earlier stage across all scenes (used for dress rehearsal ordering)
+        let globalDressMin = 0;
+        if (currentRank === 3) {
+          Object.keys(sceneDatesByRank).forEach(function (sid) {
+            (sceneDatesByRank[sid] || []).forEach(function (entry) {
+              if (entry.rank < 3 && entry.dtIdx + 1 > globalDressMin) {
+                globalDressMin = entry.dtIdx + 1;
+              }
+            });
+          });
+        }
+
+        // Precompute ready remaining runs per date for this stage
+        const readyRunsByDate = {};
+        sortedDates.forEach(function (dt) {
+          readyRunsByDate[dt.id] = 0;
+        });
+        project.scenes.forEach(function (scene) {
+          const rem = remainingMap[scene.id][stageId] || 0;
+          if (!rem) return;
+          sortedDates.forEach(function (dt) {
+            if (readinessCache[scene.id][dt.id] && readinessCache[scene.id][dt.id].status === 'ready') {
+              readyRunsByDate[dt.id] += rem;
+            }
+          });
+        });
+
+        // Order scenes most-constrained-first
+        const orderedScenes = project.scenes.slice().sort(function (a, b) {
+          const diffReady = (readyDateCount[a.id] || 0) - (readyDateCount[b.id] || 0);
+          if (diffReady !== 0) return diffReady;
+          const durA = Store.getSceneStageDuration(a.id, stageId);
+          const durB = Store.getSceneStageDuration(b.id, stageId);
+          if (durB !== durA) return durB - durA;
+          return (sceneOrderMap[a.id] || 0) - (sceneOrderMap[b.id] || 0);
+        });
+
+        for (let round = 1; round <= maxRounds; round++) {
+          orderedScenes.forEach(function (scene) {
+            const sceneStageRem = remainingMap[scene.id][stageId] || 0;
+            if (sceneStageRem < round) return;
+
+            const sceneDur = Store.getSceneStageDuration(scene.id, stageId);
+            const sceneActorIds = getSceneActorIds(scene);
+            const win = getSceneWindow(scene.id, currentRank, globalDressMin);
+
+            if (win.minIdx > win.maxIdx) {
+              unplacedCount++;
+              return;
+            }
+
+            // Count how many future runs this scene still needs after this run (within stagesToRun)
+            let futureRunsAfter = Math.max(0, sceneStageRem - round);
+            for (let sIdx = stageLoopIdx + 1; sIdx < stagesToRun.length; sIdx++) {
+              futureRunsAfter += remainingMap[scene.id][stagesToRun[sIdx].id] || 0;
+            }
+
+            // Hard filter: primary candidates match date window + selected date range + same/unused stage type + scene not already on date
+            let candidates = [];
+            for (let idx = win.minIdx; idx <= win.maxIdx; idx++) {
+              if (!inRangeByIdx[idx]) continue;
+              const dt = sortedDates[idx];
+              if (scenesOnDate[dt.id][scene.id]) continue;
+              const existingType = sessionTypeByDate[dt.id];
+              if (existingType && existingType !== stageId) continue;
+              candidates.push({ dt: dt, dtIdx: idx });
+            }
+
+            // Fallback: allow sharing a date with another stage type ONLY if primary is empty (never violate stage order or date range!)
+            if (candidates.length === 0) {
+              for (let idx = win.minIdx; idx <= win.maxIdx; idx++) {
+                if (!inRangeByIdx[idx]) continue;
+                const dt = sortedDates[idx];
+                if (scenesOnDate[dt.id][scene.id]) continue;
+                candidates.push({ dt: dt, dtIdx: idx });
+              }
+            }
+
+            if (candidates.length === 0) {
+              unplacedCount++;
+              return;
+            }
+
+            let bestDate = null;
+            let bestScore = -Infinity;
+
+            candidates.forEach(function (cand) {
+              const dt = cand.dt;
+              const dtIdx = cand.dtIdx;
+              const r = readinessCache[scene.id][dt.id];
+              let score = 0;
+
+              // Headroom check: ensure enough in-range dates remain after dtIdx for future runs/stages
+              const datesAfter = countInRange(dtIdx + 1, win.maxIdx);
+              if (datesAfter < futureRunsAfter) {
+                score -= 50000 + (futureRunsAfter - datesAfter) * 2000;
+              }
+
+              // Tier 1: Cast availability quality
+              if (r.status === 'ready') score += 10000;
+              else if (r.status === 'maybe') score += 5000 + r.pct * 10;
+              else if (r.status === 'unknown') score += 2000 + r.pct * 10;
+              else score += r.pct * 10;
+
+              // Tier 2: Fits within rehearsal time frame (using stage-specific sceneDur)
+              const used = loadByDate[dt.id] || 0;
+              const cap = capacityByDate[dt.id] || 120;
+              const existingType = sessionTypeByDate[dt.id];
+              const fits = (used + sceneDur) <= cap;
+              if (fits) {
+                score += 2000;
+              } else {
+                score -= 2000 + (used + sceneDur - cap) * 10;
+              }
+
+              // Tier 3: Pack into active session of same stage OR pick chronological slot
+              if (used > 0 && existingType === stageId && fits) {
+                let sharedActorsCount = 0;
+                sceneActorIds.forEach(function (aid) {
+                  if (actorsByDate[dt.id][aid]) sharedActorsCount++;
+                });
+                score += 800 + sharedActorsCount * 25 + Math.min(used, cap) * 0.2;
+              } else if (used === 0) {
+                if (stageId === 'dress') {
+                  score += Math.min(cap, 600) * 1.5 + Math.min(readyRunsByDate[dt.id] || 0, 16) * 20 - dtIdx * 2;
+                } else {
+                  score += Math.min(readyRunsByDate[dt.id] || 0, 10) * 10 + Math.min(cap, 360) * 0.05 - dtIdx * 25;
+                }
+              } else {
+                // Penalize fallback sharing of a date with a different stage type
+                score -= 500 + dtIdx * 25;
+              }
+
+              if (score > bestScore) {
+                bestScore = score;
+                bestDate = dt;
+              }
+            });
+
+            if (bestDate) {
+              const bestIdx = dateIdxById[bestDate.id];
+              const bucketKey = bestDate.id + '|' + stageId;
+              if (!assignmentsByKey[bucketKey]) {
+                assignmentsByKey[bucketKey] = { dateId: bestDate.id, type: stageId, sceneIds: [] };
+              }
+              assignmentsByKey[bucketKey].sceneIds.push(scene.id);
+              loadByDate[bestDate.id] = (loadByDate[bestDate.id] || 0) + sceneDur;
+              scenesOnDate[bestDate.id][scene.id] = true;
+              if (!sessionTypeByDate[bestDate.id]) sessionTypeByDate[bestDate.id] = stageId;
+              sceneActorIds.forEach(function (aid) {
+                actorsByDate[bestDate.id][aid] = true;
+              });
+              sceneDatesByRank[scene.id].push({ rank: currentRank, dtIdx: bestIdx });
+              sortedDates.forEach(function (dt) {
+                if (readinessCache[scene.id][dt.id] && readinessCache[scene.id][dt.id].status === 'ready') {
+                  readyRunsByDate[dt.id] = Math.max(0, readyRunsByDate[dt.id] - 1);
+                }
+              });
+              assignedCount++;
+            } else {
+              unplacedCount++;
+            }
+          });
         }
       });
 
-      Object.keys(assignmentsByDate).forEach(function (dateId) {
+      Object.keys(assignmentsByKey).forEach(function (bucketKey) {
+        const bucket = assignmentsByKey[bucketKey];
+        const stageMeta = StageCraft.getRehearsalType(bucket.type);
         const dt = project.availabilityDates.find(function (d) {
-          return d.id === dateId;
+          return d.id === bucket.dateId;
         });
         const existing = project.readingSessions.find(function (s) {
-          return s.dateId === dateId;
+          return s.dateId === bucket.dateId && StageCraft.getRehearsalType(s.type).id === bucket.type;
         });
         if (existing) {
-          assignmentsByDate[dateId].forEach(function (sid) {
+          bucket.sceneIds.forEach(function (sid) {
             if (existing.sceneIds.indexOf(sid) === -1) existing.sceneIds.push(sid);
           });
+          existing.sceneIds.sort(function (a, b) {
+            return (sceneOrderMap[a] || 0) - (sceneOrderMap[b] || 0);
+          });
         } else {
+          const orderedIds = bucket.sceneIds.slice().sort(function (a, b) {
+            return (sceneOrderMap[a] || 0) - (sceneOrderMap[b] || 0);
+          });
+          const datePrefix = dt && dt.label ? dt.label : (dt ? StageCraft.formatDateLabel(dt.date) : 'Rehearsal');
           project.readingSessions.push({
             id: StageCraft.uid('ses'),
-            dateId: dateId,
-            title: (dt && dt.label ? dt.label : StageCraft.formatDateLabel(dt.date)) + ' Reading',
-            sceneIds: assignmentsByDate[dateId]
+            dateId: bucket.dateId,
+            type: bucket.type,
+            title: datePrefix + ' — ' + stageMeta.shortLabel,
+            sceneIds: orderedIds,
+            completedSceneIds: []
           });
         }
       });
 
-      if (assignedCount > 0) markDirty('auto-schedule');
-      return assignedCount;
+      if (assignedCount > 0) {
+        sortReadingSessionsInPlace();
+        markDirty('auto-schedule');
+      }
+      return { assigned: assignedCount, unplaced: unplacedCount };
     },
 
     // --- Notes ---
@@ -1166,6 +1963,9 @@
         filename: filename != null ? filename : ((project.script && project.script.filename) || 'script.fountain'),
         text: String(text || '')
       };
+      if (filename != null) {
+        ui.scriptCursorIndex = 0;
+      }
       markDirty('script-update');
     },
 
@@ -1182,12 +1982,23 @@
 
     clearHighlightedCharacters: function () {
       ui.highlightedCharacters = {};
+      ui.hideHighlightedLines = false;
       emit('script-highlight');
     },
 
     setDimUnhighlighted: function (flag) {
       ui.dimUnhighlighted = !!flag;
       emit('script-highlight');
+    },
+
+    setHideHighlightedLines: function (flag) {
+      ui.hideHighlightedLines = !!flag;
+      emit('script-highlight');
+    },
+
+    setScriptCursorIndex: function (idx) {
+      ui.scriptCursorIndex = Math.max(0, Number(idx) || 0);
+      emit('script-cursor');
     },
 
     setDirectorCursorIndex: function (idx) {

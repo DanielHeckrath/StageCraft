@@ -409,7 +409,8 @@
     const dimOthers = !!o.dimOthers && hasHighlights;
     const linksByScriptId = o.linksByScriptId || {};
     const links = linksByScriptId[el.id] || [];
-    const isActiveCursor = o.activeIndex === el.index;
+    const hasActiveIdx = typeof o.activeIndex === 'number';
+    const isActiveCursor = hasActiveIdx && o.activeIndex === el.index;
 
     const cueBadgesHtml = links.length
       ? '<div class="script-cue-badges">' +
@@ -422,7 +423,7 @@
         '</div>'
       : '';
 
-    const activeAttr = isActiveCursor ? ' data-director-current="1"' : '';
+    const activeAttr = isActiveCursor ? ' data-director-current="1" aria-current="step"' : '';
     const baseAttrs = 'data-script-idx="' + el.index + '" data-script-id="' + el.id + '"' + activeAttr;
 
     if (el.type === 'page_break') {
@@ -463,12 +464,17 @@
 
     if (el.type === 'dialogue_block') {
       const isHl = !!highlights[el.characterKey];
+      const isHiddenLine = !!o.hideHighlightedLines && isHl && hasActiveIdx && el.index >= o.activeIndex;
+      const isPeeked = isHiddenLine && !!(o.peekedIndices && o.peekedIndices[el.index]);
+      const shouldMask = isHiddenLine && !isPeeked;
       const color = getCharacterColor(el.characterKey, o.project);
       const cls = [
         'fountain-el',
         'fountain-dialogue',
         el.dual ? 'is-dual' : '',
         isHl ? 'is-highlighted' : '',
+        shouldMask ? 'is-line-hidden' : '',
+        isPeeked ? 'is-line-peeked' : '',
         (!isHl && dimOthers) ? 'is-dimmed' : '',
         isActiveCursor ? 'is-director-active' : ''
       ].filter(Boolean).join(' ');
@@ -487,13 +493,33 @@
         return '<div class="fountain-speech">' + formatInlineMarkdown(p.text) + '</div>';
       }).join('');
 
+      let bodyHtml = '<div class="fountain-dialogue-body">' + partsHtml + '</div>';
+      if (shouldMask) {
+        bodyHtml = [
+          '<div class="fountain-dialogue-body is-masked">',
+          '  <div class="fountain-hidden-mask">',
+          '    <span class="fountain-hidden-label">Line hidden &bull; step past to reveal</span>',
+          '    <button type="button" class="btn-tiny fountain-peek-btn" data-scr-peek="' + el.index + '">Peek</button>',
+          '  </div>',
+          '  <div class="fountain-hidden-content" hidden>' + partsHtml + '</div>',
+          '</div>'
+        ].join('');
+      } else if (isPeeked) {
+        bodyHtml = [
+          '<div class="fountain-dialogue-body">',
+          partsHtml,
+          '  <div class="fountain-peek-bar"><button type="button" class="btn-tiny fountain-peek-btn" data-scr-peek="' + el.index + '">Hide line</button></div>',
+          '</div>'
+        ].join('');
+      }
+
       return [
         '<div class="' + cls + '" ' + baseAttrs + styleAttr + '>',
         '  <div class="fountain-char-name" style="color:' + (isHl ? color : 'inherit') + '">',
         '    <span class="char-dot" style="background:' + color + '"></span>',
         '    <span>' + StageCraft.escapeHtml(el.characterHeader) + '</span>',
         '  </div>',
-        '  <div class="fountain-dialogue-body">' + partsHtml + '</div>',
+        '  ' + bodyHtml,
         cueBadgesHtml,
         '</div>'
       ].join('');
@@ -514,6 +540,34 @@
       '</div>';
   }
 
+  function renderElementsHtml(elements, opts) {
+    const list = Array.isArray(elements) ? elements : [];
+    const chunks = [];
+    for (let i = 0; i < list.length; i++) {
+      const el = list[i];
+      const next = list[i + 1];
+      if (
+        el &&
+        next &&
+        el.type === 'dialogue_block' &&
+        next.type === 'dialogue_block' &&
+        next.dual &&
+        next.index === el.index + 1
+      ) {
+        chunks.push(
+          '<div class="fountain-dual-pair" data-dual-pair="1">' +
+          renderElementHtml(el, opts) +
+          renderElementHtml(next, opts) +
+          '</div>'
+        );
+        i++;
+      } else {
+        chunks.push(renderElementHtml(el, opts));
+      }
+    }
+    return chunks.join('');
+  }
+
   StageCraft.Fountain = {
     parse: parse,
     formatInlineMarkdown: formatInlineMarkdown,
@@ -522,6 +576,7 @@
     toTitleCaseName: toTitleCaseName,
     getCharacterColor: getCharacterColor,
     extractFromHighlandZip: extractFromHighlandZip,
-    renderElementHtml: renderElementHtml
+    renderElementHtml: renderElementHtml,
+    renderElementsHtml: renderElementsHtml
   };
 })(window);

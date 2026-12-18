@@ -23,6 +23,7 @@
       availabilityDates: [],
       availability: {},
       readingSessions: [],
+      rehearsalPlan: StageCraft.createDefaultRehearsalPlan(),
       scenes: [
         {
           id: firstSceneId,
@@ -108,16 +109,21 @@
         {
           id: 'ses_1',
           dateId: 'dt_1',
-          title: 'Act I Read-Through (Conservatory & Study)',
-          sceneIds: ['scn_1']
+          type: 'table_read',
+          title: 'Act I Table Read (Conservatory)',
+          sceneIds: ['scn_1'],
+          completedSceneIds: ['scn_1']
         },
         {
           id: 'ses_2',
           dateId: 'dt_4',
-          title: 'Act II Confrontation Read',
-          sceneIds: ['scn_3']
+          type: 'blocking',
+          title: 'Act II Confrontation Blocking',
+          sceneIds: ['scn_3'],
+          completedSceneIds: []
         }
       ],
+      rehearsalPlan: StageCraft.createDefaultRehearsalPlan(),
       scenes: [
         {
           id: 'scn_1',

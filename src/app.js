@@ -40,6 +40,9 @@
     }
     const shell = document.getElementById('app');
     shell.classList.toggle('is-readonly', !!state.ui.readOnly);
+    const isPageScroll = !state.ui.readOnly && state.ui.activeTab === 'reading';
+    shell.classList.toggle('is-page-scroll', isPageScroll);
+    document.documentElement.classList.toggle('is-page-scroll', isPageScroll);
 
     const titleInp = document.getElementById('project-title-input');
     if (titleInp) {
@@ -96,7 +99,7 @@
     // Tabs & mobile "More" menu
     const secondaryLabels = {
       director: 'Director View',
-      reading: 'Reading Rehearsals',
+      reading: 'Rehearsals',
       notepad: 'Notepad'
     };
     document.querySelectorAll('.nav-tab[data-tab]').forEach(function (btn) {
@@ -146,6 +149,14 @@
   // --- Dialog Controllers ---
   let confirmCallback = null;
   let pendingScriptImport = null;
+  let nuudleBatchFiles = [];
+  let nuudleMerged = null;
+  let nuudleMappings = {};
+  let nuudleParseErrors = [];
+  let asLastStage = 'all';
+  let asLastEarliest = '';
+  let asLastLatest = '';
+  let asLastProjectTitle = '';
 
   const App = {
     openStageSettings: function () {
@@ -177,6 +188,24 @@
             return '<label class="checkbox-pill"><input type="checkbox" value="' + c.id + '"' + checked + '><span class="char-dot" style="background:' + c.color + '"></span><span>' + StageCraft.escapeHtml(c.name) + '</span></label>';
           }).join('')
         : '<span class="muted small">No characters created yet.</span>';
+
+      const stageDurEl = document.getElementById('scn-stage-durations');
+      if (stageDurEl) {
+        const baseMin = Math.max(5, Number(scene ? scene.durationMin : 20) || 20);
+        const mults = (project.rehearsalPlan && project.rehearsalPlan.defaultDurationMultipliers) || {};
+        stageDurEl.innerHTML = StageCraft.REHEARSAL_TYPES.map(function (st) {
+          const mult = mults[st.id] != null ? Number(mults[st.id]) : st.defaultDurationMultiplier;
+          const autoMin = Math.max(5, Math.round((baseMin * mult) / 5) * 5);
+          const hasCustom = scene && StageCraft.Store.hasCustomSceneDuration(scene.id, st.id);
+          const valAttr = hasCustom ? String(StageCraft.Store.getSceneStageDuration(scene.id, st.id)) : '';
+          return [
+            '<label class="scn-stage-dur-item">',
+            '  <span><span class="rehearsal-type-dot" style="background:' + st.color + '"></span> ' + StageCraft.escapeHtml(st.shortLabel) + '</span>',
+            '  <input type="number" class="input-sm" min="5" max="480" step="5" data-scn-stage-dur="' + st.id + '" value="' + StageCraft.escapeHtml(valAttr) + '" placeholder="Auto: ' + autoMin + 'm">',
+            '</label>'
+          ].join('');
+        }).join('');
+      }
 
       dlg.showModal();
     },
@@ -342,8 +371,391 @@
           : 'Import a project folder from disk (live folder sync requires Chrome/Edge).';
       }
       if (!dlg.open) dlg.showModal();
+    },
+
+    openNuudleImportDialog: function () {
+      const dlg = document.getElementById('dialog-nuudle-import');
+      if (!dlg) return;
+      nuudleBatchFiles = [];
+      nuudleMerged = null;
+      nuudleMappings = {};
+      nuudleParseErrors = [];
+      const inp = document.getElementById('nuudle-file-input');
+      if (inp) inp.value = '';
+      renderNuudleImportDialog();
+      dlg.showModal();
+    },
+
+    openAutoSuggestDialog: function () {
+      const dlg = document.getElementById('dialog-auto-suggest');
+      if (!dlg) return;
+      const project = StageCraft.Store.getState().project;
+      if (!project) return;
+
+      const stageSel = document.getElementById('as-stage');
+      if (stageSel) {
+        stageSel.innerHTML = [
+          '<option value="all">All Stages (Table Read &rarr; Blocking &rarr; Polishing &rarr; Dress)</option>',
+          StageCraft.REHEARSAL_TYPES.map(function (st) {
+            return '<option value="' + st.id + '">' + StageCraft.escapeHtml(st.label) + '</option>';
+          }).join('')
+        ].join('');
+        stageSel.value = asLastStage || 'all';
+      }
+
+      if (asLastProjectTitle !== project.title) {
+        asLastProjectTitle = project.title || '';
+        asLastEarliest = '';
+        asLastLatest = '';
+      }
+
+      const sortedDates = (project.availabilityDates || []).slice().sort(
+        StageCraft.Nuudle
+          ? StageCraft.Nuudle.compareDates
+          : function (a, b) {
+              return String(a.date || '').localeCompare(String(b.date || ''));
+            }
+      );
+      const minDate = sortedDates.length ? sortedDates[0].date : '';
+      const maxDate = sortedDates.length ? sortedDates[sortedDates.length - 1].date : '';
+
+      const earlyInp = document.getElementById('as-earliest-date');
+      const lateInp = document.getElementById('as-latest-date');
+      if (earlyInp) {
+        earlyInp.min = minDate;
+        earlyInp.max = maxDate;
+        earlyInp.value = asLastEarliest || minDate;
+      }
+      if (lateInp) {
+        lateInp.min = minDate;
+        lateInp.max = maxDate;
+        lateInp.value = asLastLatest || maxDate;
+      }
+
+      const hintEl = document.getElementById('as-range-hint');
+      if (hintEl) {
+        hintEl.textContent = sortedDates.length
+          ? 'Available dates: ' + formatNuudleDateWithYear(minDate) + ' – ' + formatNuudleDateWithYear(maxDate) + ' (' + sortedDates.length + ' dates)'
+          : 'No rehearsal dates available yet. Add dates or import a Nuudle CSV first.';
+      }
+
+      updateAutoSuggestPreview();
+      dlg.showModal();
     }
   };
+
+  function updateAutoSuggestPreview() {
+    const project = StageCraft.Store.getState().project;
+    const previewEl = document.getElementById('as-preview');
+    const confirmBtn = document.getElementById('as-confirm-btn');
+    const stageSel = document.getElementById('as-stage');
+    const earlyInp = document.getElementById('as-earliest-date');
+    const lateInp = document.getElementById('as-latest-date');
+    if (!previewEl || !confirmBtn || !project) return;
+
+    const stage = stageSel ? stageSel.value : 'all';
+    const earliest = earlyInp ? String(earlyInp.value || '').trim() : '';
+    const latest = lateInp ? String(lateInp.value || '').trim() : '';
+
+    previewEl.classList.remove('is-error', 'is-warn');
+
+    if (earliest && latest && earliest > latest) {
+      previewEl.classList.add('is-error');
+      previewEl.textContent = 'Earliest start date cannot be after latest date.';
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    const dates = project.availabilityDates || [];
+    const matchingDates = dates.filter(function (d) {
+      const ds = String(d.date || '');
+      return (!earliest || ds >= earliest) && (!latest || ds <= latest);
+    });
+
+    const stagesToCheck = stage === 'all'
+      ? StageCraft.REHEARSAL_TYPES
+      : [StageCraft.getRehearsalType(stage)];
+    let remainingRuns = 0;
+    (project.scenes || []).forEach(function (sc) {
+      stagesToCheck.forEach(function (st) {
+        remainingRuns += StageCraft.Store.getSceneStageStats(sc.id, st.id).remaining;
+      });
+    });
+
+    if (!dates.length) {
+      previewEl.classList.add('is-warn');
+      previewEl.textContent = 'No rehearsal dates exist yet. Add dates or import a Nuudle poll first.';
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    if (matchingDates.length === 0) {
+      previewEl.classList.add('is-warn');
+      previewEl.textContent = '0 rehearsal dates fall inside the selected date window.';
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    if (remainingRuns === 0) {
+      previewEl.textContent = 'All scene rehearsal goals for the selected stage(s) are already scheduled or completed.';
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    const rangeText = earliest || latest
+      ? (earliest ? formatNuudleDateWithYear(earliest) : 'Start') + ' – ' + (latest ? formatNuudleDateWithYear(latest) : 'End')
+      : 'Full range';
+    previewEl.textContent = matchingDates.length + ' rehearsal date(s) in range (' + rangeText + ') • ' + remainingRuns + ' unscheduled scene run(s) to place.';
+    confirmBtn.disabled = false;
+  }
+
+  function formatNuudleDateWithYear(dateStr) {
+    if (!dateStr) return '';
+    const d = new Date(dateStr + 'T12:00:00');
+    if (isNaN(d.getTime())) return dateStr;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function recomputeNuudleBatch() {
+    const project = StageCraft.Store.getState().project || { actors: [] };
+    if (!nuudleBatchFiles.length) {
+      nuudleMerged = null;
+      nuudleMappings = {};
+      return;
+    }
+    nuudleMerged = StageCraft.Nuudle.mergeBatches(nuudleBatchFiles);
+    const suggested = StageCraft.Nuudle.suggestActorMatches(nuudleMerged.participants, project.actors || []);
+    const nextMappings = {};
+    nuudleMerged.participants.forEach(function (p) {
+      if (nuudleMappings[p.key]) {
+        nextMappings[p.key] = nuudleMappings[p.key];
+      } else {
+        nextMappings[p.key] = suggested[p.key] || {
+          action: 'create',
+          actorId: '',
+          newActorName: p.csvName,
+          matchType: 'new'
+        };
+      }
+    });
+    nuudleMappings = nextMappings;
+  }
+
+  async function addNuudleFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    nuudleParseErrors = [];
+    for (let i = 0; i < fileList.length; i++) {
+      const file = fileList[i];
+      try {
+        const text = await file.text();
+        const parsed = StageCraft.Nuudle.parseNuudleCsv(text, file.name);
+        const existingIdx = nuudleBatchFiles.findIndex(function (f) {
+          return f.filename === parsed.filename;
+        });
+        if (existingIdx !== -1) {
+          nuudleBatchFiles[existingIdx] = parsed;
+        } else {
+          nuudleBatchFiles.push(parsed);
+        }
+      } catch (err) {
+        nuudleParseErrors.push((err && err.message) || ('Could not parse "' + file.name + '".'));
+      }
+    }
+    recomputeNuudleBatch();
+    renderNuudleImportDialog();
+  }
+
+  function matchBadgeInfo(mapping) {
+    if (!mapping || mapping.action === 'skip') {
+      return { cls: 'nuudle-badge-skip', label: 'Skipped' };
+    }
+    if (mapping.action === 'create') {
+      return { cls: 'nuudle-badge-new', label: 'New actor' };
+    }
+    if (mapping.matchType === 'exact') {
+      return { cls: 'nuudle-badge-exact', label: 'Exact match' };
+    }
+    if (mapping.matchType === 'alias') {
+      return { cls: 'nuudle-badge-exact', label: 'Alias match' };
+    }
+    if (mapping.matchType === 'first-name') {
+      return { cls: 'nuudle-badge-fuzzy', label: 'First-name match' };
+    }
+    return { cls: 'nuudle-badge-exact', label: 'Matched' };
+  }
+
+  function updateNuudleConfirmAndWarnings() {
+    const dupEl = document.getElementById('nuudle-dup-warning');
+    const confirmBtn = document.getElementById('nuudle-confirm-btn');
+    if (!dupEl || !confirmBtn) return;
+
+    if (!nuudleMerged || !nuudleMerged.dates.length) {
+      dupEl.classList.add('hidden');
+      dupEl.textContent = '';
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    const project = StageCraft.Store.getState().project || { actors: [] };
+    const countsByActor = {};
+    let hasInvalidCreate = false;
+
+    nuudleMerged.participants.forEach(function (p) {
+      const m = nuudleMappings[p.key];
+      if (!m) return;
+      if (m.action === 'match' && m.actorId) {
+        countsByActor[m.actorId] = countsByActor[m.actorId] || [];
+        countsByActor[m.actorId].push(p.csvName);
+      } else if (m.action === 'create') {
+        if (!String(m.newActorName || '').trim()) {
+          hasInvalidCreate = true;
+        }
+      }
+    });
+
+    const dups = Object.keys(countsByActor).filter(function (aid) {
+      return countsByActor[aid].length > 1;
+    });
+    if (dups.length) {
+      const dupLabels = dups.map(function (aid) {
+        const actor = (project.actors || []).find(function (a) { return a.id === aid; });
+        return (actor ? actor.name : aid) + ' (' + countsByActor[aid].join(', ') + ')';
+      });
+      dupEl.textContent = 'Multiple CSV rows map to the same actor: ' + dupLabels.join('; ') + '. Later rows will override earlier answers on overlapping dates.';
+      dupEl.classList.remove('hidden');
+    } else {
+      dupEl.classList.add('hidden');
+      dupEl.textContent = '';
+    }
+
+    confirmBtn.disabled = hasInvalidCreate;
+  }
+
+  function renderNuudleImportDialog() {
+    const filesEl = document.getElementById('nuudle-files-list');
+    const feedbackEl = document.getElementById('nuudle-feedback');
+    const summaryEl = document.getElementById('nuudle-summary');
+    const mapSection = document.getElementById('nuudle-mapping-section');
+    const mapList = document.getElementById('nuudle-mapping-list');
+    if (!filesEl || !feedbackEl || !summaryEl || !mapSection || !mapList) return;
+
+    // 1. Loaded files chips
+    if (nuudleBatchFiles.length) {
+      filesEl.classList.remove('hidden');
+      filesEl.innerHTML = nuudleBatchFiles.map(function (f, idx) {
+        return [
+          '<span class="nuudle-file-chip">',
+          '  <strong>' + StageCraft.escapeHtml(f.filename) + '</strong>',
+          '  <span class="muted small">' + f.dates.length + ' dates &bull; ' + f.participants.length + ' people</span>',
+          '  <button type="button" class="btn-tiny text-danger" data-nuudle-remove-file="' + idx + '" aria-label="Remove ' + StageCraft.escapeHtml(f.filename) + '">&times;</button>',
+          '</span>'
+        ].join('');
+      }).join('');
+    } else {
+      filesEl.classList.add('hidden');
+      filesEl.innerHTML = '';
+    }
+
+    // 2. Errors & warnings
+    const allWarnings = nuudleParseErrors.concat(nuudleMerged ? (nuudleMerged.warnings || []) : []);
+    if (allWarnings.length) {
+      feedbackEl.classList.remove('hidden');
+      feedbackEl.classList.toggle('is-error', nuudleParseErrors.length > 0);
+      feedbackEl.innerHTML = allWarnings.slice(0, 6).map(function (w) {
+        return '<div>' + StageCraft.escapeHtml(w) + '</div>';
+      }).join('') + (allWarnings.length > 6 ? '<div class="muted small">+ ' + (allWarnings.length - 6) + ' more notice(s)</div>' : '');
+    } else {
+      feedbackEl.classList.add('hidden');
+      feedbackEl.classList.remove('is-error');
+      feedbackEl.innerHTML = '';
+    }
+
+    if (!nuudleMerged || !nuudleMerged.dates.length) {
+      summaryEl.classList.add('hidden');
+      summaryEl.innerHTML = '';
+      mapSection.classList.add('hidden');
+      mapList.innerHTML = '';
+      updateNuudleConfirmAndWarnings();
+      return;
+    }
+
+    // 3. Summary
+    const project = StageCraft.Store.getState().project || { actors: [], characters: [], availabilityDates: [] };
+    const existingKeys = {};
+    (project.availabilityDates || []).forEach(function (dt) {
+      existingKeys[StageCraft.Nuudle.dateSlotKey(dt.date, dt.time)] = true;
+    });
+    let newDatesCount = 0;
+    let updateDatesCount = 0;
+    nuudleMerged.dates.forEach(function (d) {
+      if (existingKeys[d.key]) updateDatesCount++;
+      else newDatesCount++;
+    });
+
+    const firstDate = formatNuudleDateWithYear(nuudleMerged.dates[0].date);
+    const lastDate = formatNuudleDateWithYear(nuudleMerged.dates[nuudleMerged.dates.length - 1].date);
+    const rangeTxt = firstDate === lastDate ? firstDate : (firstDate + ' – ' + lastDate);
+
+    summaryEl.classList.remove('hidden');
+    summaryEl.innerHTML = [
+      '<strong>Ready to import ' + nuudleMerged.dates.length + ' rehearsal date(s)</strong>',
+      '<span class="muted small">(' + newDatesCount + ' new, ' + updateDatesCount + ' updating existing) &bull; ' + StageCraft.escapeHtml(rangeTxt) + ' &bull; ' + nuudleMerged.participants.length + ' participant(s)</span>'
+    ].join(' ');
+
+    // 4. Actor matching rows
+    const charsByActor = {};
+    (project.characters || []).forEach(function (ch) {
+      if (!ch.actorId) return;
+      charsByActor[ch.actorId] = charsByActor[ch.actorId] || [];
+      charsByActor[ch.actorId].push(ch.name);
+    });
+
+    mapSection.classList.remove('hidden');
+    mapList.innerHTML = nuudleMerged.participants.map(function (p) {
+      const m = nuudleMappings[p.key] || { action: 'create', actorId: '', newActorName: p.csvName, matchType: 'new' };
+      const badge = matchBadgeInfo(m);
+      const selVal = m.action === 'match' && m.actorId
+        ? ('actor:' + m.actorId)
+        : (m.action === 'skip' ? '__skip__' : '__create__');
+
+      const actorOpts = (project.actors || []).map(function (a) {
+        const roles = charsByActor[a.id];
+        const label = roles && roles.length ? (a.name + ' (' + roles.join(', ') + ')') : a.name;
+        const val = 'actor:' + a.id;
+        return '<option value="' + StageCraft.escapeHtml(val) + '"' + (selVal === val ? ' selected' : '') + '>' + StageCraft.escapeHtml(label) + '</option>';
+      }).join('');
+
+      const counts = p.counts || { available: 0, maybe: 0, unavailable: 0, unknown: 0 };
+      const keyAttr = StageCraft.escapeHtml(p.key);
+
+      return [
+        '<div class="nuudle-map-row" data-nuudle-row="' + keyAttr + '">',
+        '  <div class="nuudle-map-csv">',
+        '    <div class="nuudle-map-name-line">',
+        '      <strong>' + StageCraft.escapeHtml(p.csvName) + '</strong>',
+        '      <span class="nuudle-badge ' + badge.cls + '" data-nuudle-badge="' + keyAttr + '">' + StageCraft.escapeHtml(badge.label) + '</span>',
+        '    </div>',
+        '    <div class="nuudle-map-stats">',
+        '      <span class="nuudle-stat-ok">' + counts.available + ' Yes</span>',
+        '      <span class="nuudle-stat-maybe">' + counts.maybe + ' Reserve</span>',
+        '      <span class="nuudle-stat-no">' + counts.unavailable + ' No</span>',
+        counts.unknown ? '      <span class="nuudle-stat-unk">' + counts.unknown + ' Unknown</span>' : '',
+        '    </div>',
+        '  </div>',
+        '  <div class="nuudle-map-controls">',
+        '    <select class="select-sm" data-nuudle-map-select="' + keyAttr + '" aria-label="Match actor for ' + StageCraft.escapeHtml(p.csvName) + '">',
+        actorOpts,
+        '      <option value="__create__"' + (selVal === '__create__' ? ' selected' : '') + '>+ Create new actor…</option>',
+        '      <option value="__skip__"' + (selVal === '__skip__' ? ' selected' : '') + '>— Skip (do not import) —</option>',
+        '    </select>',
+        '    <input type="text" class="' + (m.action === 'create' ? '' : 'hidden') + '" data-nuudle-new-name="' + keyAttr + '" value="' + StageCraft.escapeHtml(m.newActorName || p.csvName) + '" placeholder="New actor name…" aria-label="New actor name for ' + StageCraft.escapeHtml(p.csvName) + '">',
+        '  </div>',
+        '</div>'
+      ].join('');
+    }).join('');
+
+    updateNuudleConfirmAndWarnings();
+  }
 
   function closeOnboardingIfOpen() {
     const dlg = document.getElementById('dialog-onboarding');
@@ -553,6 +965,8 @@
     const hl = st.ui.highlightedCharacters || {};
 
     dimChk.checked = !!st.ui.dimUnhighlighted;
+    const hideChk = document.getElementById('shl-hide-chk');
+    if (hideChk) hideChk.checked = !!st.ui.hideHighlightedLines;
     listEl.innerHTML = parsed.characters.length
       ? parsed.characters.map(function (ck) {
           const active = !!hl[ck];
@@ -709,6 +1123,9 @@
       if (anim) anim.stop();
       if (StageCraft.DirectorUI) StageCraft.DirectorUI.stopAnimator();
       StageCraft.Store.setActiveTab(nextTab);
+      if (window.scrollX || window.scrollY) {
+        window.scrollTo(0, 0);
+      }
       if (nextTab === 'director' && StageCraft.DirectorUI) {
         StageCraft.DirectorUI.syncToCursor();
       }
@@ -954,19 +1371,37 @@
       document.getElementById('dialog-stage-settings').close();
     });
 
-    // Scene Dialog Submit
+    // Scene Dialog Submit & live placeholder updates
+    document.getElementById('scn-duration').addEventListener('input', function (e) {
+      const baseMin = Math.max(5, Number(e.target.value) || 20);
+      const project = StageCraft.Store.getState().project || {};
+      const mults = (project.rehearsalPlan && project.rehearsalPlan.defaultDurationMultipliers) || {};
+      document.querySelectorAll('#scn-stage-durations [data-scn-stage-dur]').forEach(function (inp) {
+        const st = StageCraft.getRehearsalType(inp.getAttribute('data-scn-stage-dur'));
+        const mult = mults[st.id] != null ? Number(mults[st.id]) : st.defaultDurationMultiplier;
+        const autoMin = Math.max(5, Math.round((baseMin * mult) / 5) * 5);
+        inp.placeholder = 'Auto: ' + autoMin + 'm';
+      });
+    });
+
     document.getElementById('form-scene').addEventListener('submit', function (e) {
       e.preventDefault();
       const charIds = Array.from(document.querySelectorAll('#scn-characters-list input:checked')).map(function (cb) {
         return cb.value;
       });
-      StageCraft.Store.saveSceneDetails({
+      const savedId = StageCraft.Store.saveSceneDetails({
         id: document.getElementById('scn-id').value || null,
         title: document.getElementById('scn-title').value,
         durationMin: Number(document.getElementById('scn-duration').value),
         summary: document.getElementById('scn-summary').value,
         characterIds: charIds
       });
+      if (savedId) {
+        document.querySelectorAll('#scn-stage-durations [data-scn-stage-dur]').forEach(function (inp) {
+          const stId = inp.getAttribute('data-scn-stage-dur');
+          StageCraft.Store.setSceneStageDuration(savedId, stId, inp.value);
+        });
+      }
       document.getElementById('dialog-scene').close();
     });
 
@@ -1057,6 +1492,194 @@
       );
     });
 
+    // Nuudle Poll CSV Import Dialog events
+    const nuudleDropzone = document.getElementById('nuudle-dropzone');
+    const nuudleFileInput = document.getElementById('nuudle-file-input');
+    const nuudleBrowseBtn = document.getElementById('nuudle-browse-btn');
+    if (nuudleBrowseBtn && nuudleFileInput) {
+      nuudleBrowseBtn.addEventListener('click', function () {
+        nuudleFileInput.click();
+      });
+      nuudleFileInput.addEventListener('change', async function (e) {
+        await addNuudleFiles(e.target.files);
+        e.target.value = '';
+      });
+    }
+    if (nuudleDropzone) {
+      nuudleDropzone.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        nuudleDropzone.classList.add('is-dragover');
+      });
+      nuudleDropzone.addEventListener('dragleave', function (e) {
+        if (!nuudleDropzone.contains(e.relatedTarget)) {
+          nuudleDropzone.classList.remove('is-dragover');
+        }
+      });
+      nuudleDropzone.addEventListener('drop', async function (e) {
+        e.preventDefault();
+        nuudleDropzone.classList.remove('is-dragover');
+        if (e.dataTransfer && e.dataTransfer.files) {
+          await addNuudleFiles(e.dataTransfer.files);
+        }
+      });
+    }
+    const nuudleFilesList = document.getElementById('nuudle-files-list');
+    if (nuudleFilesList) {
+      nuudleFilesList.addEventListener('click', function (e) {
+        const remBtn = e.target.closest('[data-nuudle-remove-file]');
+        if (!remBtn) return;
+        const idx = Number(remBtn.getAttribute('data-nuudle-remove-file'));
+        if (!isNaN(idx) && idx >= 0 && idx < nuudleBatchFiles.length) {
+          nuudleBatchFiles.splice(idx, 1);
+          nuudleParseErrors = [];
+          recomputeNuudleBatch();
+          renderNuudleImportDialog();
+        }
+      });
+    }
+    const nuudleMapList = document.getElementById('nuudle-mapping-list');
+    if (nuudleMapList) {
+      nuudleMapList.addEventListener('change', function (e) {
+        const sel = e.target.closest('[data-nuudle-map-select]');
+        if (!sel) return;
+        const key = sel.getAttribute('data-nuudle-map-select');
+        const rowState = nuudleMappings[key];
+        if (!rowState) return;
+        const val = sel.value;
+        if (val === '__create__') {
+          rowState.action = 'create';
+          rowState.actorId = '';
+          rowState.matchType = 'new';
+        } else if (val === '__skip__') {
+          rowState.action = 'skip';
+          rowState.actorId = '';
+          rowState.matchType = 'skip';
+        } else if (val.indexOf('actor:') === 0) {
+          rowState.action = 'match';
+          rowState.actorId = val.slice(6);
+          rowState.matchType = 'manual';
+        }
+        const rowEl = sel.closest('[data-nuudle-row]');
+        if (rowEl) {
+          const inp = rowEl.querySelector('[data-nuudle-new-name]');
+          if (inp) inp.classList.toggle('hidden', rowState.action !== 'create');
+          const badgeEl = rowEl.querySelector('[data-nuudle-badge]');
+          if (badgeEl) {
+            const b = matchBadgeInfo(rowState);
+            badgeEl.className = 'nuudle-badge ' + b.cls;
+            badgeEl.textContent = b.label;
+          }
+        }
+        updateNuudleConfirmAndWarnings();
+      });
+      nuudleMapList.addEventListener('input', function (e) {
+        const inp = e.target.closest('[data-nuudle-new-name]');
+        if (!inp) return;
+        const key = inp.getAttribute('data-nuudle-new-name');
+        if (nuudleMappings[key]) {
+          nuudleMappings[key].newActorName = inp.value;
+          updateNuudleConfirmAndWarnings();
+        }
+      });
+    }
+    const nuudleConfirmBtn = document.getElementById('nuudle-confirm-btn');
+    if (nuudleConfirmBtn) {
+      nuudleConfirmBtn.addEventListener('click', function () {
+        if (!nuudleMerged || !nuudleMerged.dates.length) return;
+        const mappingsPayload = nuudleMerged.participants.map(function (p) {
+          const m = nuudleMappings[p.key] || { action: 'create', actorId: '', newActorName: p.csvName };
+          return {
+            csvName: p.csvName,
+            action: m.action,
+            actorId: m.actorId,
+            newActorName: m.newActorName,
+            answers: p.answers
+          };
+        });
+        const res = StageCraft.Store.importNuudleAvailability({
+          dates: nuudleMerged.dates,
+          mappings: mappingsPayload
+        });
+        document.getElementById('dialog-nuudle-import').close();
+        if (res) {
+          const parts = [];
+          parts.push('Imported ' + (res.addedDates + res.updatedDates) + ' date(s) (' + res.addedDates + ' new, ' + res.updatedDates + ' updated)');
+          if (res.matchedActors || res.createdActors) {
+            parts.push(res.matchedActors + ' actor(s) matched, ' + res.createdActors + ' created');
+          }
+          if (res.skippedRows) {
+            parts.push(res.skippedRows + ' skipped');
+          }
+          showToast(parts.join(' • ') + '.', 'success');
+        }
+      });
+    }
+
+    // Auto-Suggest Date-Range Dialog events
+    ['as-stage', 'as-earliest-date', 'as-latest-date'].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('change', updateAutoSuggestPreview);
+        el.addEventListener('input', updateAutoSuggestPreview);
+      }
+    });
+    const asResetBtn = document.getElementById('as-reset-range-btn');
+    if (asResetBtn) {
+      asResetBtn.addEventListener('click', function () {
+        const proj = StageCraft.Store.getState().project;
+        const sorted = ((proj && proj.availabilityDates) || []).slice().sort(
+          StageCraft.Nuudle
+            ? StageCraft.Nuudle.compareDates
+            : function (a, b) {
+                return String(a.date || '').localeCompare(String(b.date || ''));
+              }
+        );
+        const earlyInp = document.getElementById('as-earliest-date');
+        const lateInp = document.getElementById('as-latest-date');
+        if (earlyInp) earlyInp.value = sorted.length ? sorted[0].date : '';
+        if (lateInp) lateInp.value = sorted.length ? sorted[sorted.length - 1].date : '';
+        updateAutoSuggestPreview();
+      });
+    }
+    const asForm = document.getElementById('form-auto-suggest');
+    if (asForm) {
+      asForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const stageVal = document.getElementById('as-stage').value || 'all';
+        const earliestVal = String(document.getElementById('as-earliest-date').value || '').trim();
+        const latestVal = String(document.getElementById('as-latest-date').value || '').trim();
+        if (earliestVal && latestVal && earliestVal > latestVal) {
+          updateAutoSuggestPreview();
+          return;
+        }
+        asLastStage = stageVal;
+        asLastEarliest = earliestVal;
+        asLastLatest = latestVal;
+
+        const res = StageCraft.Store.autoSuggestReadingSchedule({
+          stage: stageVal,
+          earliestDate: earliestVal,
+          latestDate: latestVal
+        });
+        document.getElementById('dialog-auto-suggest').close();
+
+        const assigned = typeof res === 'number' ? res : ((res && res.assigned) || 0);
+        const unplaced = typeof res === 'object' && res ? (res.unplaced || 0) : 0;
+        const stageLabel = stageVal === 'all'
+          ? 'across all stages'
+          : ('for ' + StageCraft.getRehearsalType(stageVal).label);
+        if (assigned > 0 && unplaced === 0) {
+          showToast('Scheduled ' + assigned + ' scene run(s) ' + stageLabel + '.', 'success');
+        } else if (assigned > 0 && unplaced > 0) {
+          showToast('Scheduled ' + assigned + ' run(s) ' + stageLabel + '; ' + unplaced + ' could not fit in valid stage order within the selected dates.', 'info');
+        } else if (assigned === 0 && unplaced > 0) {
+          showToast('Could not schedule ' + unplaced + ' run(s) within the selected dates without violating stage order.', 'error');
+        } else {
+          showToast('All scene rehearsal goals in range are already scheduled or completed.', 'info');
+        }
+      });
+    }
+
     // Script Character Highlights Dialog events
     document.getElementById('shl-char-list').addEventListener('click', function (e) {
       const btn = e.target.closest('[data-shl-char]');
@@ -1067,9 +1690,16 @@
     document.getElementById('shl-dim-chk').addEventListener('change', function (e) {
       StageCraft.Store.setDimUnhighlighted(e.target.checked);
     });
+    const shlHideChk = document.getElementById('shl-hide-chk');
+    if (shlHideChk) {
+      shlHideChk.addEventListener('change', function (e) {
+        StageCraft.Store.setHideHighlightedLines(e.target.checked);
+      });
+    }
     document.getElementById('shl-clear-btn').addEventListener('click', function () {
       StageCraft.Store.clearHighlightedCharacters();
       StageCraft.Store.setDimUnhighlighted(false);
+      StageCraft.Store.setHideHighlightedLines(false);
     });
 
     // Google Drive Picker Dialog events
@@ -1206,6 +1836,21 @@
 
       if (isEditingText || document.querySelector('dialog[open]')) return;
 
+      if (state.ui.activeTab === 'script' && !StageCraft.ScriptUI.isEditingSource()) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          if (e.shiftKey) StageCraft.ScriptUI.stepBackward();
+          else StageCraft.ScriptUI.stepForward();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          StageCraft.ScriptUI.stepForward();
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          StageCraft.ScriptUI.stepBackward();
+        }
+        return;
+      }
+
       if (state.ui.activeTab === 'director') {
         if (e.code === 'Space') {
           e.preventDefault();
@@ -1259,8 +1904,25 @@
     }
   }
 
+  function syncTopBarHeight() {
+    const topBar = document.getElementById('top-bar');
+    if (!topBar) return;
+    const h = topBar.offsetHeight;
+    if (h > 0) {
+      document.documentElement.style.setProperty('--top-bar-height', h + 'px');
+    }
+  }
+
   async function bootstrap() {
     injectStaticUiIcons();
+    syncTopBarHeight();
+    const topBarEl = document.getElementById('top-bar');
+    if (topBarEl && typeof ResizeObserver === 'function') {
+      const roObserver = new ResizeObserver(syncTopBarHeight);
+      roObserver.observe(topBarEl);
+    } else {
+      window.addEventListener('resize', syncTopBarHeight);
+    }
 
     try {
       const savedTheme = localStorage.getItem('stagecraft_theme');

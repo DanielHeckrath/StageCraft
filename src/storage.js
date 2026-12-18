@@ -134,7 +134,8 @@
 
     files['schedule.json'] = JSON.stringify(
       {
-        readingSessions: project.readingSessions || []
+        readingSessions: project.readingSessions || [],
+        rehearsalPlan: project.rehearsalPlan || StageCraft.createDefaultRehearsalPlan()
       },
       null,
       2
@@ -293,6 +294,16 @@
     }
 
     const base = StageCraft.createEmptyProject(projMeta.title);
+    const defaultPlan = StageCraft.createDefaultRehearsalPlan();
+    const loadedPlan = schedData.rehearsalPlan || {};
+    const normalizedSessions = (Array.isArray(schedData.readingSessions) ? schedData.readingSessions : []).map(function (ses) {
+      return Object.assign({}, ses, {
+        type: StageCraft.getRehearsalType(ses && ses.type).id,
+        sceneIds: Array.isArray(ses && ses.sceneIds) ? ses.sceneIds : [],
+        completedSceneIds: Array.isArray(ses && ses.completedSceneIds) ? ses.completedSceneIds : []
+      });
+    });
+
     return {
       version: projMeta.version || 1,
       title: projMeta.title || base.title,
@@ -303,7 +314,14 @@
       characters: Array.isArray(castData.characters) ? castData.characters : [],
       availabilityDates: Array.isArray(castData.availabilityDates) ? castData.availabilityDates : [],
       availability: castData.availability || {},
-      readingSessions: Array.isArray(schedData.readingSessions) ? schedData.readingSessions : [],
+      readingSessions: normalizedSessions,
+      rehearsalPlan: {
+        defaultTargets: Object.assign({}, defaultPlan.defaultTargets, loadedPlan.defaultTargets || {}),
+        defaultDurationMultipliers: Object.assign({}, defaultPlan.defaultDurationMultipliers, loadedPlan.defaultDurationMultipliers || {}),
+        sceneTargets: loadedPlan.sceneTargets && typeof loadedPlan.sceneTargets === 'object' ? loadedPlan.sceneTargets : {},
+        sceneDurations: loadedPlan.sceneDurations && typeof loadedPlan.sceneDurations === 'object' ? loadedPlan.sceneDurations : {},
+        sceneProgress: loadedPlan.sceneProgress && typeof loadedPlan.sceneProgress === 'object' ? loadedPlan.sceneProgress : {}
+      },
       scenes: orderedScenes.length > 0 ? orderedScenes : base.scenes,
       notes: notes,
       script: {

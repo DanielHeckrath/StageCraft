@@ -29,6 +29,72 @@
     '#8a524a'
   ];
 
+  StageCraft.REHEARSAL_TYPES = [
+    {
+      id: 'table_read',
+      label: 'Table Read',
+      shortLabel: 'Table Read',
+      defaultTarget: 1,
+      defaultDurationMultiplier: 1,
+      color: '#4da6ff'
+    },
+    {
+      id: 'blocking',
+      label: 'Staged Reading / Blocking',
+      shortLabel: 'Staged / Blocking',
+      defaultTarget: 2,
+      defaultDurationMultiplier: 2,
+      color: '#b37aff'
+    },
+    {
+      id: 'polishing',
+      label: 'Scene Polishing / Run-through',
+      shortLabel: 'Polishing / Run-through',
+      defaultTarget: 2,
+      defaultDurationMultiplier: 1.5,
+      color: '#f0a830'
+    },
+    {
+      id: 'dress',
+      label: 'Dress Rehearsal',
+      shortLabel: 'Dress Rehearsal',
+      defaultTarget: 1,
+      defaultDurationMultiplier: 1,
+      color: '#45c486'
+    }
+  ];
+
+  StageCraft.getRehearsalType = function getRehearsalType(typeId) {
+    return (
+      StageCraft.REHEARSAL_TYPES.find(function (t) {
+        return t.id === typeId;
+      }) || StageCraft.REHEARSAL_TYPES[0]
+    );
+  };
+
+  StageCraft.getRehearsalTypeRank = function getRehearsalTypeRank(typeId) {
+    const idx = StageCraft.REHEARSAL_TYPES.findIndex(function (t) {
+      return t.id === typeId;
+    });
+    return idx === -1 ? 0 : idx;
+  };
+
+  StageCraft.createDefaultRehearsalPlan = function createDefaultRehearsalPlan() {
+    const defaultTargets = {};
+    const defaultDurationMultipliers = {};
+    StageCraft.REHEARSAL_TYPES.forEach(function (t) {
+      defaultTargets[t.id] = t.defaultTarget;
+      defaultDurationMultipliers[t.id] = t.defaultDurationMultiplier;
+    });
+    return {
+      defaultTargets: defaultTargets,
+      defaultDurationMultipliers: defaultDurationMultipliers,
+      sceneTargets: {},
+      sceneDurations: {},
+      sceneProgress: {}
+    };
+  };
+
   StageCraft.uid = function uid(prefix) {
     const p = prefix || 'id';
     const rand = Math.random().toString(36).slice(2, 7);
